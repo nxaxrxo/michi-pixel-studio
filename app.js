@@ -216,6 +216,7 @@ const icons={
   play:'M6 4v16l14-8z'
 }
 const actionIcons = {
+  convert:["Precision pixel converter","M3 4h7v7H3zM14 4h3v3h-3zM3 15h4v4H3zM12 16h9m-4-4 4 4-4 4"],
   "apply-update":["Apply app update","M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"],
   "models-button":["3D to pixels","M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"],
   "leave-rig":["Exit canvas rig mode","M6 6l12 12M18 6 6 18"],
@@ -746,55 +747,105 @@ $('restore').onclick=async()=>{
     modal('Restore previous revision',{Revision:choices},v=>replace(unpack(rows[choices.indexOf(v.Revision)].data)),'Restore')
   }catch(e){error(e)}
 }
-function openImage(p,w,h){
+function openImage(p,w,h,automatic=false){
   const worker=new Worker('./grid.js',{type:'module'})
   const preview=canvas(w,h)
   pixels(preview,p)
   const note=document.createElement('small')
-  note.textContent='Looking for a grid…'
-  let ready=false
-  const controls=modal('Import image',{preview,note,Mode:['Original','Recover grid'],Width:1,Height:1,X:0,Y:0},v=>{
+  let ready,analysis,seq=0
+  const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
+    'Grid scale':100,'Output width':1,'Output height':1,'Color limit':24,Width:1,Height:1,X:0,Y:0}
+  const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
     if(v.Mode==='Original'){
       const d=project(w,h);cel(d,0,0).set(p);replace(d);return
     }
-    if(!ready)throw Error('Wait for a valid grid preview')
+    if(!ready)throw Error('Wait for a valid preview')
     const d=project(ready.width,ready.height)
     cel(d,0,0).set(ready.out)
     replace(d)
   },'Import')
   $('dialog').addEventListener('close',()=>worker.terminate(),{once:true})
-  let seq=0
+  const adaptive=['Output width','Output height','Color limit'],classic=['Width','Height','X','Y']
+  if(automatic)controls.Mode.value='Precision pixels'
+  const slider=controls['Grid scale']
+  slider.type='range'
+  slider.min=25;slider.max=200;slider.step=1
+  const readout=document.createElement('span')
+  slider.parentElement.append(readout)
+  const button=$('ok')
+  let pending=null,running=false
+  function sendLatest(){
+    if(running||!pending)return
+    running=true
+    worker.postMessage(pending)
+    pending=null
+  }
   function request(){
-    ready=false
-    if(controls.Mode.value==='Original'){
-      seq++
+    const mode=controls.Mode.value
+    const names=mode==='Original'?[]:mode==='Precision pixels'?adaptive:classic
+    for(const key of [...adaptive,...classic])controls[key].parentElement.style.display=names.includes(key)?'flex':'none'
+    slider.parentElement.style.display=names===adaptive?'flex':'none'
+    readout.textContent=slider.value+'%'
+    pending=null
+    ready=null
+    button.disabled=names.length>0
+    seq++
+    if(!names.length){
       preview.width=w;preview.height=h;pixels(preview,p)
       note.textContent='Original · '+w+' × '+h
       return
     }
-    note.textContent='Building preview…'
-    worker.postMessage({seq:++seq,args:[controls.Width,controls.Height,controls.X,controls.Y].map(v=>v.valueAsNumber)})
+    note.textContent=analysis?'Building preview…':'Measuring pixel spacing…'
+    if(analysis){
+      pending={seq,mode,args:names.map(key=>controls[key].valueAsNumber)}
+      sendLatest()
+    }
   }
-  for(const v of Object.values(controls))v.onchange=request
+  $('dialog').addEventListener('close',()=>{button.disabled=false},{once:true})
+  for(const field of Object.values(controls))field.oninput=request
+  for(const name of ['Output width','Output height'])controls[name].oninput=()=>{
+    request()
+    readout.textContent='Custom'
+  }
+  slider.oninput=()=>{
+    if(!analysis)return
+    const ratio=slider.valueAsNumber/100
+    controls['Output width'].value=Math.max(1,Math.min(w,Math.round(analysis.width*ratio)))
+    controls['Output height'].value=Math.max(1,Math.min(h,Math.round(analysis.height*ratio)))
+    request()
+  }
   worker.onerror=()=>{note.textContent='Analysis failed. Original import still available.'}
   worker.onmessage=({data})=>{
-    if(data.seq!==seq)return
-    data=data.result
-    if(data.error){note.textContent=data.error;return}
-    if(data.out){
-      ready=data
-      preview.width=data.width;preview.height=data.height;pixels(preview,data.out)
-      note.textContent='Recovered · '+data.width+' × '+data.height+' · partial edge cells trimmed'
+    running=false
+    sendLatest()
+    if(data.seq!==0&&data.seq!==seq)return
+    const result=data.result
+    if(result.error){note.textContent=result.error;return}
+    if(result.out){
+      ready=result
+      button.disabled=false
+      preview.width=result.width;preview.height=result.height;pixels(preview,result.out)
+      const explanation=controls.Mode.value==='Recover grid'?'partial cells trimmed':
+        analysis.strong?'repeated grid detected':'irregular edges · check output size'
+      note.textContent='Recovered · '+result.width+' × '+result.height+' · '+explanation
       return
     }
-    const [a,b]=data
-    note.textContent='Estimated cell '+a.step+' × '+b.step+' · alignment '+Math.round(Math.min(a.confidence,b.confidence)*100)+'%'
+    analysis=result
+    slider.max=Math.max(100,Math.min(200,Math.floor(100*Math.min(w/analysis.width,h/analysis.height))))
+    slider.value=100
+    const [a,b]=analysis.classic
     controls.Width.value=a.step;controls.Height.value=b.step;controls.X.value=a.offset;controls.Y.value=b.offset
+    controls['Output width'].value=analysis.width;controls['Output height'].value=analysis.height
+    controls['Color limit'].value=analysis.strong?0:24
+    request()
+    if(controls.Mode.value==='Original')note.textContent='Estimated cell '+a.step+' × '+b.step+' · Precision suggestion '+analysis.width+' × '+analysis.height
   }
-  worker.postMessage({seq,source:[p,w,h]})
+  request()
+  worker.postMessage({seq:0,source:[p,w,h]})
 }
 $('open').onclick=()=>$('file').click()
-$('file').onchange=async e=>{
+$('convert').onclick=()=>$('convert-file').click()
+$('convert-file').onchange=$('file').onchange=async e=>{
   const file=e.target.files[0];e.target.value=''
   if(!file)return
   try{
@@ -804,7 +855,7 @@ $('file').onchange=async e=>{
       const w=img.width,h=img.height
       if(w>2048||h>2048){img.close();throw Error('Image limit is 2048 × 2048')}
       const c=canvas(w,h);ctx(c).drawImage(img,0,0);img.close()
-      openImage(words(c),w,h)
+      openImage(words(c),w,h,e.target.id==='convert-file')
     }else{
       const d=decode(new Uint8Array(await file.arrayBuffer()))
       modal('Open project?',{note:document.createTextNode('Replaces the current canvas. Save a copy first to keep it separately.')},()=>replace(d),'Open')

@@ -157,3 +157,6 @@ input[type=checkbox]:checked::before { transform:translateX(.65rem);background:v
 
 button[hidden]{display:none!important}
 #apply-update{background:var(--active);color:var(--text)}
+
+#fields input[type=range]{max-width:45%}
+#fields label:has(input[type=range]) span{min-width:3rem;text-align:right}
