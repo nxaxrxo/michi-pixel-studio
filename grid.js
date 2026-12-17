@@ -1,3 +1,4 @@
+import {remap} from './model.js'
 export function pitch(p,w,h,vertical=false){
   const n=vertical?h:w,edges=new Float64Array(n),stride=vertical?w:1
   let total=0
@@ -462,7 +463,236 @@ function protectDetails(p,w,h,xs,ys,out){
   }
   return highlight
 }
-export function precision(p,w,h,analysis,width,height,colors=0){
+// Sample a regular subgrid before palette reduction. Components are measured
+// in fractions of an output cell so one large source doesn't dominate cost.
+function reconstruct(p,w,h,width,height,out){
+  const tiny=Math.max(width,height)<=72
+  const scale=6,W=width*scale,H=height*scale
+  const samples=new Uint32Array(W*H),labels=new Uint8Array(tiny?W*H:0)
+  const bucket=c=>{
+    if((c&255)<128)return 0
+    const r=c>>>24,g=c>>>16&255,b=c>>>8&255
+    const hi=Math.max(r,g,b),delta=hi-Math.min(r,g,b)
+    if(hi<76||delta<38)return 1
+    const hue=hi===r?(g-b)/delta:hi===g?2+(b-r)/delta:4+(r-g)/delta
+    return 2+(Math.round(hue)+6)%6
+  }
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const c=p[Math.floor((y+.5)*h/H)*w+Math.floor((x+.5)*w/W)]
+    samples[y*W+x]=c
+    if(tiny)labels[y*W+x]=bucket(c)
+  }
+  const queue=new Int32Array(tiny?W*H:0),seen=new Uint8Array(tiny?W*H:0)
+  function components(visit){
+    seen.fill(0)
+    for(let i=0;i<samples.length;i++){
+      if(seen[i]||!labels[i])continue
+      const type=labels[i]
+      let l=W,r=0,t=H,b=0,size=1
+      seen[i]=1;queue[0]=i
+      for(let q=0;q<size;q++){
+        const j=queue[q],x=j%W,y=Math.floor(j/W)
+        l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+        for(const k of [j-W,j+W,x?j-1:-1,x<W-1?j+1:-1]){
+          if(k<0||k>=samples.length||seen[k]||labels[k]!==type)continue
+          queue[size++]=k;seen[k]=1
+        }
+      }
+      visit(type,size,l,r,t,b)
+    }
+  }
+  const forms=[]
+  if(tiny)components((type,size,l,r,t,b)=>{
+    const a=r-l+1,d=b-t+1
+    if(type<2||Math.min(a,d)<10||Math.max(a,d)>scale*11||
+       Math.abs(a-d)>.25*Math.max(a,d)||size<a*d*.56||size>a*d*.93)return
+    const x=(l+r+1)/2,y=(t+b+1)/2,radius=(a+d)/4
+    if(Math.min(x,y,W-x,H-y)<radius*1.48)return
+    const at=(u,v)=>samples[Math.floor(y+v*radius)*W+Math.floor(x+u*radius)]
+    const fill=at(0,0)
+    if(bucket(fill)!==type)return
+    let edge=fill,glint=fill,trim=fill,similar=0
+    for(let i=0;i<16;i++){
+      const u=Math.cos(i*Math.PI/8),v=Math.sin(i*Math.PI/8)
+      if(bucket(at(.76*u,.76*v))===type)similar++
+      for(const s of [1.01,1.12,1.26,1.38]){
+        const c=at(u*s,v*s)
+        if((c&255)>160&&luminance(c)<luminance(edge))edge=c
+        if((c&255)>160&&bucket(c)!==type&&luminance(c)>luminance(trim)&&luminance(c)<220)trim=c
+      }
+    }
+    if(similar<12||luminance(fill)-luminance(edge)<50) return
+    let gx=0,gy=0
+    for(let j=t;j<=b;j++)for(let i=l;i<=r;i++){
+      const c=samples[j*W+i]
+      if((i-x)**2+(j-y)**2<radius**2&&(c&255)>160&&luminance(c)>luminance(glint)){
+        glint=c;gx=Math.sign(i-x);gy=Math.sign(j-y)
+      }
+    }
+    forms.push({x,y,radius,type,fill,edge,glint,trim,gx,gy})
+  })
+  // Track continuous valleys of local brightness in either direction.
+  // A line can drift by one cell, but a single speck cannot start a path.
+  const strokes=new Float32Array(out.length),ink=new Uint32Array(out.length)
+  for(const vertical of [true,false]){
+    const across=vertical?width:height,along=vertical?height:width
+    const index=(x,y)=>vertical?y*width+x:x*width+y
+    const votes=new Float32Array(out.length),tone=new Uint32Array(out.length)
+    for(let y=0;y<along*scale;y++){
+      const at=x=>samples[vertical?y*W+x:x*W+y]
+      let last=-scale
+      for(let x=3;x<across*scale-3;x++){
+        const c=at(x),v=luminance(c)
+        if(v>78||(c&255)<150||x-last<4)continue
+        const flank=Math.min(luminance(at(x-3)),luminance(at(x+3)))
+        if(flank-v<41||v>luminance(at(x-1))||v>luminance(at(x+1)))continue
+        const j=index(Math.floor(x/scale),Math.floor(y/scale))
+        votes[j]+=Math.min(1,(flank-v)/80)/scale
+        tone[j]=c;last=x
+      }
+    }
+    for(let y=0;y<along;y++)for(let x=0;x<across;x++){
+      const j=index(x,y)
+      if(votes[j]<.29)continue
+      let length=1
+      for(const dir of [-1,1]){
+        let col=x
+        for(let i=1;i<=5;i++){
+          const row=y+dir*i
+          if(row<0||row>=along)break
+          let best=.29,next=-1
+          for(let u=Math.max(0,col-1);u<=Math.min(across-1,col+1);u++){
+            const weight=votes[index(u,row)]*(col===u?1.2:1)
+            if(weight>best){best=weight;next=u}
+          }
+          if(next<0)break
+          col=next;length++
+        }
+      }
+      if(length<5||votes[j]<.66||votes[j]<strokes[j])continue
+      strokes[j]=votes[j];ink[j]=tone[j]
+    }
+  }
+  for(let j=0;j<out.length;j++)
+    if(strokes[j]&&(!tiny||strokes[j]>.86)&&luminance(out[j])<224&&luminance(out[j])>luminance(ink[j])+35)out[j]=ink[j]
+  if(!tiny)return
+  // On flat backdrops, separate detached islands from the silhouette.
+  // Reserve one coherent mark per island and leave breathing room.
+  const bg=samples[0]
+  const similar=c=>Math.abs((c>>>24)-(bg>>>24))<26&&Math.abs((c>>>16&255)-(bg>>>16&255))<26&&
+    Math.abs((c>>>8&255)-(bg>>>8&255))<26&&Math.abs((c&255)-(bg&255))<25
+  let border=0
+  for(let i=0;i<W;i++)border+=similar(samples[i])+similar(samples[W*(H-1)+i])
+  if(border>W*1.85&&width>5&&height>5){
+    const islands=[],detached=new Uint8Array(out.length),mask=new Uint8Array(out.length),detail=new Uint32Array(out.length)
+    for(let i=0;i<samples.length;i++)labels[i]=similar(samples[i])?0:1
+    components((type,size,l,r,t,b)=>{
+      const dx=r-l+1,dy=b-t+1
+      if(size<scale*scale*12&&dx<4*scale&&dy<4*scale&&Math.min(dx,dy)>.6*Math.max(dx,dy)&&size>.52*dx*dy){
+        const cx=(l+r)/2,cy=(t+b)/2
+        let peak=queue[0],mid=queue[0]
+        for(let i=0;i<size;i++){
+          const k=queue[i]
+          detached[Math.floor(k/W/scale)*width+Math.floor(k%W/scale)]=1
+          if(luminance(samples[k])>luminance(samples[peak]))peak=k
+          if(Math.hypot(k%W-cx,Math.floor(k/W)-cy)<Math.hypot(mid%W-cx,Math.floor(mid/W)-cy))mid=k
+        }
+        islands.push({size,x:Math.floor(cx/scale),y:Math.floor(cy/scale),peak:samples[peak],rim:samples[Math.round(cy)*W+l],fill:samples[mid]})
+        return
+      }
+      for(let i=0;i<size;i++){
+        const k=queue[i],j=Math.floor(k/W/scale)*width+Math.floor(k%W/scale)
+        mask[j]++
+        const c=samples[k]
+        if(!detail[j]||Math.abs(luminance(c)-luminance(bg))>Math.abs(luminance(detail[j])-luminance(bg)))detail[j]=c
+      }
+    })
+    for(let j=0;j<out.length;j++){
+      if(!mask[j]&&detached[j])out[j]=bg
+      else if(mask[j]>=scale*scale*.34&&similar(out[j]))out[j]=detail[j]
+    }
+    // Close single-cell gaps only where the source has a connected
+    // foreground run through the middle of the cell.
+    for(let j=width+1;j<out.length-width-1;j++){
+      if(!similar(out[j])||!detail[j]||mask[j]<scale)continue
+      for(const stride of [width,1]){
+        if(stride===1&&(j%width===0||j%width===width-1))continue
+        if(similar(out[j-stride])||similar(out[j+stride]))continue
+        const base=Math.floor(j/width)*scale*W+(j%width)*scale
+        let hit=0
+        for(let a=0;a<scale;a++){
+          for(let b=1;b<scale-1;b++){
+            if(labels[base+(stride===1?b*W+a:a*W+b)]){hit++;break}
+          }
+        }
+        if(hit===scale)out[j]=detail[j]
+      }
+    }
+    // Do not collapse detached dots into the main silhouette.
+    const clear=(x,y)=>x>=0&&y>=0&&x<width&&y<height&&similar(out[y*width+x])
+    const arms=[[1,0],[0,1],[-1,0],[0,-1]]
+    for(const {x,y,size,fill,peak,rim} of islands.sort((a,b)=>b.size-a.size)){
+      if(size<3||!clear(x,y)||arms.some(([u,v])=>x+u>=0&&y+v>=0&&x+u<width&&y+v<height&&!clear(x+u,y+v)))continue
+      const j=y*width+x
+      const light=luminance(rim)>luminance(fill)+32?rim:peak
+      if(size>scale*scale*3.2&&arms.every(([u,v])=>clear(x+2*u,y+2*v)&&clear(x+u-v,y+v+u))){
+        out[j]=fill
+        for(const [u,v] of arms)out[j+v*width+u]=light
+      }else out[j]=luminance(peak)>luminance(bg)?light:fill
+    }
+    // Bilaterally symmetric, narrow components often occupy only two
+    // columns. Mirror their strongest rows to keep both ends and gaps.
+    for(let i=0;i<samples.length;i++)labels[i]=Math.abs(luminance(samples[i])-luminance(bg))>46&&!similar(samples[i])?1:0
+    components((type,size,l,r,t,b)=>{
+      const dx=r-l+1,dy=b-t+1
+      if(dy<scale*4||dy>scale*11||dy<dx*1.35||size<dx*dy*.4||l<scale)return
+      let overlap=0
+      for(let i=0;i<size;i++){
+        const j=queue[i]
+        overlap+=labels[(t+b-Math.floor(j/W))*W+j%W]
+      }
+      if(overlap<size*.78||dx<scale*1.35)return
+      const mid=Math.floor((b+t)/2/scale),reach=Math.round((dy/scale-1)/2)
+      if(mid<reach||mid+reach>=height)return
+      const left=Math.min(width-1,Math.round(l/scale)),right=Math.max(left,Math.round((r+1)/scale)-1)
+      for(let offset=0;offset<=reach;offset++){
+        const row=Math.min(b,Math.round((b+t)/2+(dy*.46)*offset/reach))
+        for(let x=left;x<=right;x++){
+          const sx=Math.floor(l+dx*(x-left+.5)/(right-left+1))
+          const a=row*W+sx,z=(t+b-row)*W+sx
+          const upper=labels[z]?samples[z]:labels[a]?samples[a]:bg
+          const lower=labels[a]?samples[a]:upper
+          const up=(mid-offset)*width+x,down=(mid+offset)*width+x
+          if(upper!==bg||mask[up]<scale*scale*.3)out[up]=upper
+          if(lower!==bg||mask[down]<scale*scale*.3)out[down]=lower
+        }
+      }
+    })
+  }
+  // Repeated round insets should share diameter, baseline and shading.
+  for(const f of forms){
+    const peers=forms.filter(g=>g.type===f.type&&Math.abs(g.radius-f.radius)<f.radius*.22&&
+      Math.abs(g.y-f.y)<f.radius*.45&&Math.abs(g.x-f.x)<f.radius*10)
+    if(peers.length<2)continue
+    const mean=k=>peers.reduce((sum,g)=>sum+g[k],0)/peers.length
+    const gap=Math.min(...peers.filter(g=>g!==f).map(g=>Math.abs(g.x-f.x)/scale))
+    const n=Math.min(Math.floor(gap),Math.max(4,Math.round(mean('radius')*2/scale+1.95)))
+    if(n<4)continue
+    const x0=Math.round(f.x/scale-n/2),y0=Math.round(mean('y')/scale-n/2)
+    if(x0<0||y0<0||x0+n>width||y0+n>height)continue
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+      const u=x-(n-1)/2,v=y-(n-1)/2,d=Math.hypot(u,v)
+      if(d>n/2)continue
+      let c=f.fill
+      if(d>n/2-.95)c=v<=0&&luminance(f.trim)>luminance(f.fill)+12?f.trim:f.edge
+      else if(x===Math.round((n-1)/2+.14*n*f.gx)&&y===Math.round((n-1)/2+.12*n*f.gy))c=f.glint
+      out[(y0+y)*width+x0+x]=c
+    }
+  }
+}
+
+
+export function precision(p,w,h,analysis,width,height,colors=0,palette=null){
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>w||height>h)
     throw Error('Choose a target size within the original image')
   if(!Number.isInteger(colors)||colors<0||colors>256)throw Error('Use 0–256 colors')
@@ -477,7 +707,9 @@ export function precision(p,w,h,analysis,width,height,colors=0){
   let highlight
   if((!analysis.strong||downsampling)&&w/width>=2&&h/height>=2){
     highlight=protectDetails(p,w,h,xs,ys,out)
+    if((!snap||width<analysis.width*.7&&height<analysis.height*.7)&&Math.max(width,height)<=192&&w/width>=6&&h/height>=6)reconstruct(p,w,h,width,height,out)
   }
+  if(palette)return {width,height,out:remap(out,palette),palette}
   if(colors)reduceColors(out,colors,highlight)
   return {width,height,out}
 }

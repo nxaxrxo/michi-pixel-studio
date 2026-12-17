@@ -1,4 +1,4 @@
-import {zipSync,unzipSync,strToU8,strFromU8} from './fflate.js'
+import {zlibSync,zipSync,unzipSync,strToU8,strFromU8} from './fflate.js'
 export const id=()=>crypto.randomUUID()
 export const limit=32*1024*1024
 export const rgba=hex=>parseInt(hex.slice(1)+'ff',16)
@@ -232,4 +232,65 @@ export function separate(d,i,t,[x,y,w,h]){
     dest.set(src.subarray(start,start+w),start)
     src.fill(0,start,start+w)
   }
+}
+
+// Palette references from lospec.com/palette-list/{pico-8,dawnbringer-16,endesga-32}.
+const swatches=s=>s.split(' ').map(value=>'#'+value)
+export const presets={
+  'PICO-8':swatches('000000 1d2b53 7e2553 008751 ab5236 5f574f c2c3c7 fff1e8 ff004d ffa300 ffec27 00e436 29adff 83769c ff77a8 ffccaa'),
+  'DawnBringer 16':swatches('140c1c 442434 30346d 4e4a4e 854c30 346524 d04648 757161 597dce d27d2c 8595a1 6daa2c d2aa99 6dc2ca dad45e deeed6'),
+  'ENDESGA 32':swatches('be4a2f d77643 ead4aa e4a672 b86f50 733e39 3e2731 a22633 e43b44 f77622 feae34 fee761 63c74d 3e8948 265c42 193c3e 124e89 0099db 2ce8f5 ffffff c0cbdc 8b9bb4 5a6988 3a4466 262b44 181425 ff0044 68386c b55088 f6757a e8b796 c28569')
+}
+export function parsePalette(text){
+  const values=text.trim().split(/[\s,;]+/).map(s=>s.replace(/^#/,'').toLowerCase())
+  if(values.length>256||values.some(v=>!/^[a-f0-9]{6}$/.test(v)))
+    throw Error('Enter 1–256 six-digit hex colors separated by spaces or commas.')
+  return [...new Set(values.map(v=>'#'+v))]
+}
+
+// Preserve project swatch order. If compositing introduced another RGB
+// color or we run out of alpha slots, defer to the browser's RGBA encoder.
+export function indexedPNG({width,height,data},palette){
+  if(!palette.length||palette.length>256||data.length!==width*height*4)return null
+  const entries=palette.map(rgba)
+  const indices=new Map(entries.map((v,i)=>[v,i]))
+  const scan=new Uint8Array((width+1)*height)
+  for(let y=0,k=0;y<height;y++)for(let x=0;x<width;x++,k+=4){
+    const alpha=data[k+3]
+    const value=alpha?((data[k]<<24)|(data[k+1]<<16)|(data[k+2]<<8)|alpha)>>>0:0
+    let index=indices.get(value)
+    if(index===undefined){
+      if(entries.length>=256||alpha&&!indices.has((value|255)>>>0))return null
+      index=entries.length
+      indices.set(value,index)
+      entries.push(value)
+    }
+    scan[y*(width+1)+x+1]=index
+  }
+  const chunks=[Uint8Array.of(137,80,78,71,13,10,26,10)]
+  function chunk(name,bytes){
+    const block=new Uint8Array(bytes.length+12),view=new DataView(block.buffer)
+    view.setUint32(0,bytes.length)
+    block.set(strToU8(name),4)
+    block.set(bytes,8)
+    let crc=0xffffffff
+    for(let i=4;i<block.length-4;i++){
+      crc^=block[i]
+      for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)
+    }
+    view.setUint32(block.length-4,~crc)
+    chunks.push(block)
+  }
+  const header=new Uint8Array(13),view=new DataView(header.buffer)
+  view.setUint32(0,width);view.setUint32(4,height)
+  header[8]=8;header[9]=3
+  chunk('IHDR',header)
+  chunk('PLTE',Uint8Array.from(entries.flatMap(v=>[v>>>24,v>>>16&255,v>>>8&255])))
+  if(entries.length>palette.length)chunk('tRNS',Uint8Array.from(entries,v=>v&255))
+  chunk('IDAT',zlibSync(scan,{level:3}))
+  chunk('IEND',new Uint8Array())
+  const bytes=new Uint8Array(chunks.reduce((n,c)=>n+c.length,0))
+  let offset=0
+  for(const block of chunks){bytes.set(block,offset);offset+=block.length}
+  return bytes
 }

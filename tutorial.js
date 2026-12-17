@@ -13,7 +13,7 @@ export const lessons = [
     ['Frames','The plus adds a blank frame. Duplicate gives you independent cels. The chain shares existing cels. Timing changes frame duration, unlinks a cel, or deletes the frame. The onion shows the previous frame.'],
     ['Set pivots','Separate character parts onto layers. Open the rig menu and set the Parent. Use the pivot mode to position that layer’s joint with the mouse or Pencil.'],
     ['Pose','In pose mode, drag with the mouse or Pencil around the crosshair to rotate the selected part. The rotation is keyed on the current frame. Select another frame and key another pose. Play to preview. A parent rotates its attached children.'],
-    ['Bake and export','Bake an editable copy to keep your rig and obtain separate raster cels. Export a transparent PNG of the current frame or a horizontal sprite sheet.']
+    ['Bake and export','Bake an editable copy to keep your rig and obtain separate raster cels. Export a transparent PNG of the current frame or a horizontal sprite sheet. PNG export keeps the palette order when all visible colors match your swatches and their opacity levels fit in 256 entries. Otherwise the file uses full color.']
   ]],
   ['3D to pixels', [
     ['Open and orbit','Use the cube icon to open the 3D workspace. Open a self-contained GLB with embedded textures. Drag the preview to orbit. Zoom and key light adjust the model in the frame.'],
@@ -22,7 +22,7 @@ export const lessons = [
   ]],
   ['Files and recovery', [
     ['Save and open','Use Save Project to keep a portable .pixel file with layers, frame timing, and rig keys. On iPad, choose Save to Files in the share sheet when available, or look in Downloads. Use Open to reopen the project. Local autosave also holds the current drawing and recent recovery revisions.'],
-    ['Precision pixels','Tap the pixel-and-arrow button next to Open and choose a sprite. Grid scale starts at the automatic estimate. Slide to see the result live or enter exact dimensions. Increase dimensions to retain tiny details or decrease to combine fragments. Color limit 0 keeps sampled colors. Try 16–32 to smooth color noise. The checkmark creates a new editable canvas.'],
+    ['Precision pixels','Tap the pixel-and-arrow button next to Open and choose a sprite. Grid scale starts at the automatic estimate. Slide to see the result live or enter exact dimensions. Increase dimensions to retain tiny details or decrease to combine fragments. Choose a fixed palette to preview and import its swatches, or choose Custom and paste six-digit hex colors separated by commas or spaces. With Automatic, color limit 0 keeps sampled colors. Try 16–32 to smooth color noise. The checkmark creates a new editable canvas.'],
     ['Recover a pixel grid','Open a PNG, JPEG or WebP, choose Recover grid, and adjust cell sizes and offsets against the preview. Palette mapping in the sidebar uses the closest palette colors.'],
     ['Install and update','On iPad, open the preview in Safari and use Share → Add to Home Screen. Turn on Open as Web App if offered. Open Michi from its kitten icon. When an update icon appears, wait for the local save and tap it. Use a .pixel copy to move artwork between devices.'],
     ['Report a bug','Tell us your device, iPadOS version, what you tapped or drew, and what you expected to happen. A screenshot or disposable sample project is helpful.'],

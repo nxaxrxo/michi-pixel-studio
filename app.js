@@ -1,4 +1,4 @@
-import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,fill,line,angle,rgba,hex,id,limit,separate,remap,rigPoint} from './model.js'
+import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,fill,line,angle,rgba,hex,id,limit,separate,remap,rigPoint,presets,parsePalette,indexedPNG} from './model.js'
 import {openTutorial} from './tutorial.js'
 import {connectUpdates} from './updates.js'
 import {connect, stashInterrupted, interrupted, clearInterrupted} from './storage.js'
@@ -753,23 +753,27 @@ function openImage(p,w,h,automatic=false){
   pixels(preview,p)
   const note=document.createElement('small')
   let ready,analysis,seq=0
+  const palettes={'Current project':doc.palette,...presets}
   const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
-    'Grid scale':100,'Output width':1,'Output height':1,'Color limit':24,Width:1,Height:1,X:0,Y:0}
+    'Grid scale':100,'Output width':1,'Output height':1,Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
   const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
     if(v.Mode==='Original'){
       const d=project(w,h);cel(d,0,0).set(p);replace(d);return
     }
     if(!ready)throw Error('Wait for a valid preview')
     const d=project(ready.width,ready.height)
+    if(ready.palette)d.palette=ready.palette
     cel(d,0,0).set(ready.out)
     replace(d)
+    if(ready.palette)ink(ready.palette[0])
   },'Import')
   $('dialog').addEventListener('close',()=>worker.terminate(),{once:true})
   const adaptive=['Output width','Output height','Color limit'],classic=['Width','Height','X','Y']
+  controls['Hex colors'].placeholder='#181425, #ffffff'
   if(automatic)controls.Mode.value='Precision pixels'
   const slider=controls['Grid scale']
   slider.type='range'
-  slider.min=25;slider.max=200;slider.step=1
+  slider.min=1;slider.max=200;slider.step=1
   const readout=document.createElement('span')
   slider.parentElement.append(readout)
   const button=$('ok')
@@ -784,6 +788,10 @@ function openImage(p,w,h,automatic=false){
     const mode=controls.Mode.value
     const names=mode==='Original'?[]:mode==='Precision pixels'?adaptive:classic
     for(const key of [...adaptive,...classic])controls[key].parentElement.style.display=names.includes(key)?'flex':'none'
+    const choice=controls.Palette.value
+    controls.Palette.parentElement.style.display=names===adaptive?'flex':'none'
+    controls['Hex colors'].parentElement.style.display=names===adaptive&&choice==='Custom'?'flex':'none'
+    controls['Color limit'].parentElement.style.display=names===adaptive&&choice==='Automatic'?'flex':'none'
     slider.parentElement.style.display=names===adaptive?'flex':'none'
     readout.textContent=slider.value+'%'
     pending=null
@@ -798,6 +806,13 @@ function openImage(p,w,h,automatic=false){
     note.textContent=analysis?'Building preview…':'Measuring pixel spacing…'
     if(analysis){
       pending={seq,mode,args:names.map(key=>controls[key].valueAsNumber)}
+      if(names===adaptive&&choice!=='Automatic'){
+        try{
+          const palette=choice==='Custom'?parsePalette(controls['Hex colors'].value):palettes[choice]
+          pending.args[2]=0
+          pending.args.push(palette)
+        }catch(e){pending=null;note.textContent=e.message;return}
+      }
       sendLatest()
     }
   }
@@ -888,6 +903,8 @@ $('export').onclick=()=>modal('Export PNG',{Format:['Current frame','Sprite shee
   const out=canvas(w*count,h),g=ctx(out)
   g.imageSmoothingEnabled=false
   for(let n=0;n<count;n++)g.drawImage(render(doc,count===1?t:n,canvas(doc.w,doc.h)),w*n,0,w,h)
+  const indexed=indexedPNG(g.getImageData(0,0,out.width,out.height),doc.palette)
+  if(indexed){await download(indexed,'Drawing.png');return}
   const blob=await new Promise(ok=>out.toBlob(ok))
   if(!blob)throw Error('Export failed')
   await download(new Uint8Array(await blob.arrayBuffer()),'Drawing.png')
