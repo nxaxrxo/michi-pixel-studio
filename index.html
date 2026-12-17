@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#29243e">
+<link rel="manifest" href="app.webmanifest"><link rel="icon" href="michi-32.png"><link rel="apple-touch-icon" href="michi-180.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-src 'none'">
+<title>Michi Pixel Studio</title>
+<link rel="stylesheet" href="studio.css">
+<body inert>
+<header>
+<strong><img src="michi-192.png" alt="">Michi Pixel Studio</strong>
+<button id="new">New</button><button id="open">Open</button>
+<input type="file" id="file" hidden accept=".pixel,.json,.png,.jpg,.jpeg,.webp">
+<button id="backup">Save copy</button><button id="export" class="primary">Export</button>
+<span class="space"></span><button id="apply-update" hidden></button><button id="models-button" aria-haspopup="dialog"></button><button id="tutorial" aria-haspopup="dialog"></button><button id="settings" aria-haspopup="dialog"></button><button id="panels"></button>
+</header>
+<section>
+<main id="stage">
+<div id="paper"><canvas id="art"></canvas><canvas id="overlay"></canvas></div>
+<nav id="tools"></nav>
+<div id="rig-hud" hidden><span></span><button id="leave-rig"></button></div>
+<div class="history"><button id="undo"></button><button id="redo"></button></div>
+<div id="view"><button id="minus">−</button><small id="zoom"></small><button id="plus">+</button><button id="fit">Fit</button><button id="grid">Grid</button></div>
+</main>
+<aside>
+<div class="block">
+<h3>Palette <span class="space"></span><input id="ink" type="color" value="#a34068" aria-label="Custom ink"><small id="color"></small></h3>
+<div id="colors"></div>
+<button id="map">Map cel to palette</button>
+<label>Size <input id="size" type="range" min="1" max="24" value="1"><span id="width">1 px</span></label>
+<label><input id="pressure" type="checkbox"> Pencil pressure</label>
+</div>
+<div class="block layers">
+<h3>Layers <span class="space"></span><button id="up">↑</button><button id="down">↓</button><button id="add">+</button></h3>
+<div id="list"></div>
+<label>Opacity <input id="opacity" type="range" min="0" max="100"></label>
+<button id="part">Cut selection to layer</button>
+<div class="row"><button id="lock">Lock</button><button id="rename">Rename</button><button id="remove">Delete</button></div>
+</div>
+<div class="block row"><button id="rig">Rig & pose</button><button id="restore">Recovery</button></div>
+</aside>
+</section>
+<footer>
+<div class="row timeline"><button id="play"></button><div id="frames"></div><button id="onion" title="Previous frame overlay">Onion</button><button id="append">+</button><button id="copy">Copy</button><button id="link">Link</button><button id="frame">Timing</button></div>
+<div class="row info"><small id="dim"></small><small id="coords"></small><span class="space"></span><output id="status">Opening…</output></div>
+</footer>
+<dialog id="dialog" aria-labelledby="heading"><h3 id="heading"></h3><div id="fields"></div><div class="row"><span class="space"></span><button id="close">Cancel</button><button id="ok" class="primary">Apply</button></div></dialog>
+<dialog id="guide" aria-labelledby="guide-title"><header><h2 id="guide-title">Studio guide</h2><button></button></header><nav aria-label="Tutorial topics"></nav><article></article></dialog>
+<dialog id="models" aria-labelledby="model-title">
+<header><h2 id="model-title">3D to pixels</h2><button id="model-open"></button><button id="model-close"></button></header>
+<div class="model-workspace">
+  <div class="model-stage"><canvas id="model-preview" aria-label="Model preview" width="64" height="64"></canvas></div>
+  <div class="model-controls">
+    <input id="model-file" type="file" accept=".glb" hidden>
+    <label>Width <input id="model-width" type="number" min="8" max="256"></label>
+    <label>Height <input id="model-height" type="number" min="8" max="256"></label>
+    <label>Model zoom <input id="model-zoom" type="range" min="40" max="350"></label>
+    <label>Key light <input id="model-light" type="range" min="0" max="5" step=".1"></label>
+    <label>Clip <select id="model-clip"></select></label>
+    <label>Time <input id="model-time" type="range" min="0" max="0" step=".001"></label>
+    <label><input id="model-palette" type="checkbox"> Use studio palette</label>
+    <label>Capture to <select id="model-destination">
+      <option value="layer">New layer</option><option value="single">New canvas</option><option value="clip">New animated canvas</option>
+    </select></label>
+  </div>
+</div>
+<footer><output id="model-status" aria-live="polite"></output><button class="primary" id="model-capture"></button></footer>
+</dialog>
+<script type="module" src="app.js"></script>
+</body></html>
