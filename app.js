@@ -1,5 +1,7 @@
 import {scalePixels,cleanDab,mask,combine,shape,polygon,region,resizeMask,transformPixels,deleteFrame,removeFlatBackground,cloneLayer,mergeDown} from './editing.js'
 import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,line,angle,rgba,hex,id,limit,separate,remap,rigPoint,presets,parsePalette,indexedPNG} from './model.js'
+import {gradient,adjustColors} from './effects.js'
+import {openLibrary,showShades,savedPalettes} from './library.js'
 import {openTutorial} from './tutorial.js'
 import {connectUpdates} from './updates.js'
 import {connect, stashInterrupted, interrupted, clearInterrupted} from './storage.js'
@@ -152,6 +154,7 @@ function drawOverlay(){
   }
 }
 function view(){
+  hideMirrors()
   const w=doc.w*scale,h=doc.h*scale
   x=Math.round(Math.max(24-w,Math.min(stage.clientWidth-24,x)))
   y=Math.round(Math.max(24-h,Math.min(stage.clientHeight-24,y)))
@@ -176,6 +179,8 @@ function thumb(c){
   return m
 }
 function ink(value){
+  value=value.toLowerCase()
+  showShades($('ramp'),value,doc.palette,ink)
   $('ink').value=value;$('color').textContent=value.toUpperCase()
   for(const b of $('colors').children)pressed(b,b.title===value)
 }
@@ -243,9 +248,13 @@ function refresh(){
   pressed($('lock'),doc.layers[i].locked)
   $('cloneLayer').disabled=doc.layers.length>=64
   $('mergeDown').disabled=i===0
-  $('colors').replaceChildren()
-  for(const h of doc.palette)button($('colors'),'',()=>ink(h),h).style.background=h
-  ink($('ink').value)
+  const colors=$('colors'),signature=doc.palette.join('')
+  if(colors.dataset.palette!==signature){
+    colors.dataset.palette=signature
+    colors.replaceChildren()
+    for(const h of doc.palette)button(colors,'',()=>ink(h),h.toLowerCase()).style.background=h
+    ink($('ink').value)
+  }
   $('frames').replaceChildren()
   doc.frames.forEach((f,k)=>{
     const b=button($('frames'),String(k+1),()=>{stop();t=k;refresh()},'Frame '+(k+1)+' · '+f.ms+' ms')
@@ -286,6 +295,7 @@ $('close').onclick=()=>$('dialog').close()
 const icons={
   Pencil:'M4 20l5-1L21 7l-4-4L5 15z M14 6l4 4',
   Eraser:'M9 20L3 14 14 3l7 7-10 10H9Zm-2-10 7 7M10 20h11',
+  Gradient:'M3 5v14M6 5v14M9 5v6m0 2v6m4-14v3m0 4v2m0 3v2m4-14v1m0 5v1m0 6v1m4-11v1m0 6v1',
   Fill:'M4 3l11 11M11 5l8 8-8 8-8-8zM4 13h14M21 16q-3 5 0 5t0-5',
   Pick:'M14 5l5 5M15 7l4-4 2 2-4 4M14 7 4 17v3h3L17 10',
   Line:'M4 20 20 4M3 19h2v2H3zM19 3h2v2h-2z',
@@ -298,6 +308,7 @@ const icons={
   play:'M6 4v16l14-8z'
 }
 const actionIcons = {
+  palettes:['Palette library','M3 4h5v16H3zM11 4v16m3-15 4-1 4 15-4 1z'],
   deleteFrame:['Delete frame','M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
   earlier:['Move frame earlier','M5 5v14m14-7H9m5-5-5 5 5 5'],
   later:['Move frame later','M19 5v14M5 12h10m-5-5 5 5-5 5'],
@@ -437,7 +448,66 @@ function icon(b,k,title=k){
 let method='Box',operation='Replace',tolerance=0,allLayers=false,globalFill=false
 let solid=false,round=false,clean=false,poly=[],clipboard=null
 let mirrorX=false,mirrorY=false,guideAxes=0
+let gradientEnd='#fff6df'
+let ramp={steps:8,radial:false,dither:false,preserve:false}
+function gradientOptions(){
+  const fields=modal('Gradient settings',{
+    Shape:['Linear','Radial'],Steps:ramp.steps,
+    Pattern:['Bands','Ordered dither'],Target:['Fill area','Preserve alpha']
+  },v=>{
+    if(!Number.isInteger(v.Steps)||v.Steps<2||v.Steps>64)throw Error('Use 2–64 whole color steps')
+    ramp={steps:v.Steps,radial:v.Shape==='Radial',dither:v.Pattern==='Ordered dither',preserve:v.Target==='Preserve alpha'}
+  })
+  fields.Shape.selectedIndex=+ramp.radial
+  fields.Pattern.selectedIndex=+ramp.dither
+  fields.Target.selectedIndex=+ramp.preserve
+  fields.Steps.min=2;fields.Steps.max=64
+}
+function colorEffects(){
+  if(!writable())return status('Choose an unlocked, visible, unposed layer',true)
+  const src=doc.pixels[doc.frames[t].cels[doc.layers[i].id]]
+  if(!src)return status('Choose a cel with artwork',true)
+  // Preview only the current cel, cropping to the selection and bounding slider work.
+  const [left,top,width,height]=selection?.box??[0,0,doc.w,doc.h]
+  const ratio=Math.min(1,320/Math.max(width,height))
+  const preview=canvas(Math.max(1,Math.round(width*ratio)),Math.max(1,Math.round(height*ratio)))
+  preview.style.imageRendering='pixelated'
+  preview.setAttribute('aria-label','Active cel preview')
+  const sampled=new Uint32Array(preview.width*preview.height),out=sampled.slice()
+  const clip=selection?{bits:new Uint8Array(sampled.length)}:null
+  for(let j=0;j<sampled.length;j++){
+    const x=left+Math.floor((j%preview.width+.5)*width/preview.width)
+    const y=top+Math.floor((Math.floor(j/preview.width)+.5)*height/preview.height)
+    sampled[j]=src[y*doc.w+x]
+    if(clip)clip.bits[j]=selection.bits[y*doc.w+x]
+  }
+  const params=()=>Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,k==='Effect'?v.value:v.valueAsNumber]))
+  const fields=modal(selection?'Color effects · selection':'Color effects · active cel',{
+    preview,Effect:['Adjust','Grayscale','Invert','Sepia','Posterize'],Hue:0,Saturation:0,Brightness:0,Contrast:0
+  },()=>{
+    const d=fork(doc),p=cel(d,i,t)
+    adjustColors(p,src,selection,params())
+    if(p.some((v,j)=>v!==src[j]))change(d)
+  })
+  function update(){
+    adjustColors(out,sampled,clip,params())
+    pixels(preview,out)
+  }
+  for(const name of ['Hue','Saturation','Brightness','Contrast']){
+    const field=fields[name],amount=document.createElement('span')
+    field.type='range'
+    field.min=name==='Hue'?-180:-100;field.max=name==='Hue'?180:100
+    field.value=0
+    field.parentElement.append(amount)
+    field.oninput=()=>{amount.textContent=field.value+(name==='Hue'?'°':'%');update()}
+    amount.textContent=name==='Hue'?'0°':'0%'
+  }
+  fields.Effect.onchange=update
+  update()
+}
 const choices={
+  Effects:'M10 3c0 6 2 8 8 8-6 0-8 2-8 9 0-7-2-9-8-9 6 0 8-2 8-8M19 2v5m-2.5-2.5h5M19 16v5m-2.5-2.5h5',
+  Ramp:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
   MirrorX:'M12 2v20M3 17h6V7zM21 17h-6V7z',
   MirrorY:'M2 12h20M7 3v6h10zM7 21v-6h10z',
   Box:'M4 4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6m0-4V4',
@@ -452,8 +522,51 @@ const choices={
   Resize:'M4 10V4h6M4 4l6 6m10 4v6h-6m6 0-6-6M4 14v6h6m4-16h6v6',
   Options:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
   Solid:'M3 13 12 4l9 9-9 9zM7 9l8 8m-5-11 8 8M5 12l7 7',
-  Clean:'M3 16h5v5H3zM10 10h5v5h-5zM16 3h5v5h-5z',
+  Clean:'M3 16h5v5H3zM10 10h5v5h-5zM16 3h5v5h-5zM6 3v6M3 6h6M19 15v4M17 17h4',
   Round:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0'
+}
+const drawingHint=document.createElement('div')
+drawingHint.id='drawing-hint'
+drawingHint.setAttribute('role','status')
+drawingHint.hidden=true
+stage.append(drawingHint)
+let hintTimer
+function hint(message){
+  clearTimeout(hintTimer)
+  drawingHint.textContent=message
+  drawingHint.hidden=false
+  hintTimer=setTimeout(()=>drawingHint.hidden=true,3200)
+}
+const mirrorCursors=Array.from({length:3},()=>{
+  const mark=document.createElement('span')
+  mark.className='mirror-cursor'
+  mark.hidden=true
+  paper.append(mark)
+  return mark
+})
+function hideMirrors(){for(const mark of mirrorCursors)mark.hidden=true}
+function previewMirrors(e,a,b){
+  if(!guideAxes||rigMode||timer||mousePan||touches.size||e.target!==stage||
+    a<0||b<0||a>=doc.w||b>=doc.h)return hideMirrors()
+  const nx=doc.w-1-a,ny=doc.h-1-b
+  const reflected=[mirrorX&&[nx,b],mirrorY&&[a,ny],mirrorX&&mirrorY&&[nx,ny]]
+  mirrorCursors.forEach((mark,k)=>{
+    const pt=reflected[k]
+    mark.hidden=!pt||pt[0]===a&&pt[1]===b||!!(selection&&!selection.bits[pt[1]*doc.w+pt[0]])
+    if(mark.hidden)return
+    const radius=Math.max(2,scale*.42)
+    mark.style.cssText='left:'+((pt[0]+.5)*scale-radius)+'px;top:'+((pt[1]+.5)*scale-radius)+'px;width:'+2*radius+'px;height:'+2*radius+'px'
+  })
+}
+function symmetryHint(){
+  hint(mirrorX&&mirrorY?'Symmetry · Draw once to paint all four quadrants':
+    mirrorX?'Symmetry · Paint left and right together':
+    mirrorY?'Symmetry · Paint top and bottom together':'Symmetry off')
+}
+function toggleClean(){
+  clean=!clean
+  if(clean){$('size').value=1;$('size').oninput()}
+  hint(clean?'Pixel Perfect · 1 px lines and shapes, automatic freehand corner cleanup':'Pixel Perfect off')
 }
 function toolOptions(){
   const bar=$('options'),scroll=bar.scrollLeft
@@ -464,6 +577,7 @@ function toolOptions(){
     const b=button(bar,'',()=>{if(!drag&&!rigDrag){fn();toolOptions()}},label)
     icon(b,name,label)
     if(active!=null)pressed(b,active)
+    return b
   }
   if(tool==='Select'){
     for(const [name,label] of Object.entries({Box:'Rectangle selection',Oval:'Ellipse selection',Lasso:'Freehand lasso',Polygon:'Polygon lasso',Wand:'Magic wand',Color:'Select matching color'}))
@@ -472,23 +586,33 @@ function toolOptions(){
     for(const name of ['Add','Subtract','Intersect'])
       add(name,name+' selection',operation===name,()=>operation=operation===name?'Replace':name)
   }
-  if(['Rectangle','Ellipse'].includes(tool))add('Solid','Filled shape',solid,()=>solid=!solid)
+  if(tool==='Gradient'){
+    const end=document.createElement('input')
+    end.type='color';end.value=gradientEnd;end.title='Gradient end color'
+    end.setAttribute('aria-label',end.title)
+    end.style.cssText='width:2.75rem;height:2.75rem;flex:none;cursor:pointer;padding:.3rem'
+    end.oninput=()=>gradientEnd=end.value
+    bar.append(end)
+    add('Ramp','Gradient settings',null,gradientOptions)
+  }
   const canMirror=['Pencil','Line','Eraser','Ellipse','Rectangle'].includes(tool)
   if(canMirror){
+    const perfect=add('Clean','Pixel-perfect corners (1 px)',clean,toggleClean)
+    perfect.id='pixelPerfect'
+    perfect.setAttribute('aria-keyshortcuts','P')
+    perfect.setAttribute('aria-label','Pixel Perfect · 1 px and freehand corner cleanup (P)')
+    if(['Rectangle','Ellipse'].includes(tool))add('Solid','Filled shape',solid,()=>solid=!solid)
     add('Round','Round brush',round,()=>round=!round)
-    add('MirrorX','Mirror left and right',mirrorX,()=>mirrorX=!mirrorX)
-    add('MirrorY','Mirror top and bottom',mirrorY,()=>mirrorY=!mirrorY)
+    add('MirrorX','Mirror left and right',mirrorX,()=>{mirrorX=!mirrorX;symmetryHint()})
+    add('MirrorY','Mirror top and bottom',mirrorY,()=>{mirrorY=!mirrorY;symmetryHint()})
   }
   const axes=canMirror?Number(mirrorX)+2*Number(mirrorY):0
   if(guideAxes!==axes){
+    hideMirrors()
     guideAxes=axes
     drawOverlay()
     if(onion)scene()
   }
-  if(tool==='Pencil')add('Clean','Pixel-perfect corners (1 px)',clean,()=>{
-    clean=!clean
-    if(clean){$('size').value=1;$('size').oninput()}
-  })
   if(selection)add('Resize','Resize selection',null,()=>{
     const [,,Width,Height]=selection.box
     modal('Resize selection',{Width,Height},v=>{
@@ -500,6 +624,7 @@ function toolOptions(){
   })
   if(tool==='Select'||selection||clipboard||tool==='Fill')add('Options','Selection and fill options',null,optionsMenu)
   if(selection||tool==='Select')add('Clear','Deselect',null,deselect)
+  add('Effects','Color effects',null,colorEffects)
   bar.hidden=!!rigMode||!bar.children.length
   bar.scrollLeft=scroll
 }
@@ -641,10 +766,19 @@ $('settings').onclick = () => {
   for (const [name, field] of Object.entries(fields)) field.value = preferences[name]
 }
 $('panels').onclick=()=>document.body.classList.toggle(innerWidth<=850?'show':'focus')
+$('palettes').onclick=()=>{
+  stop()
+  openLibrary({palette:doc.palette,ink:$('ink').value,download,icon,apply(colors,base){
+    const d=fork(doc)
+    d.palette=colors
+    change(d)
+    ink(base)
+  }})
+}
 $('ink').oninput=e=>ink(e.target.value)
 $('size').oninput=()=>{
   $('width').textContent=$('size').value+' px'
-  if(+$('size').value!==1&&clean){clean=false;toolOptions()}
+  if(+$('size').value!==1&&clean){clean=false;toolOptions();hint('Pixel Perfect off · Press P for a 1 px brush')}
 }
 $('undo').onclick=()=>history(false)
 $('redo').onclick=()=>history(true)
@@ -857,18 +991,21 @@ function paint(e){
   if(tool==='Move'){
     selection=transformPixels(p,source,w,drag.selection,u-start[0],v-start[1])
     drawOverlay()
+  }else if(tool==='Gradient'){
+    drag.hasRamp=gradient(p,source,w,drag.selection,start,[a,b],color,rgba(gradientEnd),ramp)
   }else if(tool==='Fill'){
     const bits=region(allLayers?words(art):p,w,b*w+a,!globalFill,tolerance,selection)
     for(let j=0;j<bits.length;j++)if(bits[j])p[j]=color
   }else{
     if(source)p.set(source)
+    const cleanup=clean&&(tool==='Pencil'||tool==='Eraser')
     let size=Number($('size').value)
     if($('pressure').checked&&e.pointerType==='pen'&&e.pressure)size=Math.max(1,Math.round(size*e.pressure))
     // Reflect the footprint, including even brush sizes. Clip each copy
     // independently so an asymmetric selection stays protected.
     function put(x,y){
       const nx=w-1-x,ny=h-1-y
-      if(clean&&tool==='Pencil'&&size===1&&(mirrorX||mirrorY)){
+      if(cleanup&&size===1&&(mirrorX||mirrorY)){
         // Coincident copies on odd-size axes must remember the same
         // pre-stroke color when corner cleanup rolls a point back.
         const trails=drag.mirrors??=[[],[],[],[]]
@@ -886,9 +1023,9 @@ function paint(e){
       }
       const j=y*w+x
       if(!selection||selection.bits[j]){
-        if(clean&&tool==='Pencil'&&size===1)cleanDab(drag.trail,p,w,x,y,color)
+        if(cleanup&&size===1)cleanDab(drag.trail,p,w,x,y,color)
         else p[j]=color
-      }
+      }else if(cleanup)drag.trail.length=0
       if(mirrorX&&(!selection||selection.bits[y*w+nx]))p[y*w+nx]=color
       if(mirrorY&&(!selection||selection.bits[ny*w+x]))p[ny*w+x]=color
       if(mirrorX&&mirrorY&&(!selection||selection.bits[ny*w+nx]))p[ny*w+nx]=color
@@ -913,10 +1050,18 @@ function paint(e){
 function end(commit){
   if(!drag)return
   const s=drag;drag=null
+  if(s.hasRamp===false)commit=false
   if(!commit)selection=s.selection
   if(commit&&s.d){
     const next=selection
     selection=s.selection
+    if(selection&&tool!=='Move'){
+      const source=doc.pixels[doc.frames[t].cels[doc.layers[i].id]]
+      if(!s.p.some((value,j)=>value!==(source?.[j]??0))){
+        hint('Selection active · Tap Deselect (×) or press Esc to draw anywhere')
+        return
+      }
+    }
     change(s.d,i,t,true,next)
   }else {drawOverlay();scene();toolOptions()}
   $('part').disabled=!selection
@@ -938,8 +1083,30 @@ function releaseMousePan() {
   stage.style.cursor=tool==='Pan'?'grab':'crosshair'
   if(stage.hasPointerCapture(id))stage.releasePointerCapture(id)
 }
+// A missed release must never leave the next primary contact locked out.
+function finishInterruptedStroke(){
+  if(!drag)return
+  const freehand=tool==='Pencil'||tool==='Eraser'
+  // An unconfirmed finger tap may be the first contact of a pinch.
+  end(freehand&&(drag.pointer!=='touch'||drag.moved))
+}
+document.addEventListener('pointerdown',e=>{
+  const stale=id=>id===e.pointerId||!stage.hasPointerCapture(id)
+  if(mousePan&&stale(mousePan.id))releaseMousePan()
+  if(rigDrag&&stale(rigDrag.id))finishRig(false)
+  if(drag){
+    if(drag.pointer==='touch'&&e.pointerType==='pen')end(false)
+    else if(stale(drag.id)||e.isPrimary&&drag.pointer===e.pointerType)finishInterruptedStroke()
+  }
+  for(const id of touches.keys()){
+    if(stale(id)||e.isPrimary&&e.pointerType==='touch'||e.pointerType==='pen')touches.delete(id)
+  }
+  anchorStart()
+},true)
 stage.onpointerdown=e=>{
   if(e.target!==stage||mousePan||rigDrag)return
+  hideMirrors()
+  drawingHint.hidden=true
   if(drag){
     if(e.pointerType!=='touch'||drag.pointer!=='touch')return
     const finger=drag
@@ -976,13 +1143,17 @@ stage.onpointerdown=e=>{
   }
   if(tool==='Pick'){if(pickVisibleColor(a,b))choose('Pencil');return}
   const l=doc.layers[i]
-  if(tool!=='Select'&&(l.locked||!l.visible||l.parent||Object.keys(l.keys).length))
-    return status('Choose an unlocked, visible layer without a rig or bake first',true)
+  if(tool!=='Select'){
+    if(l.locked)return hint('Layer locked · Unlock it in Layers to draw')
+    if(!l.visible)return hint('Layer hidden · Tap the eye in Layers to draw')
+    if(!l.opacity)return hint('Layer invisible · Increase opacity in Layers')
+    if(l.parent||Object.keys(l.keys).length)return hint('Posed layer · Choose an unposed layer or bake the pose')
+  }
   touches.clear()
   stage.setPointerCapture(e.pointerId)
   try{
     const d=tool==='Select'?null:fork(doc),p=d?cel(d,i,t):null
-    drag={id:e.pointerId,d,p,selection,pointer:e.pointerType,pos:pos(e),points:[[a,b]],trail:[],operation:e.altKey?'Subtract':e.shiftKey?'Add':operation,source:['Line','Move','Rectangle','Ellipse'].includes(tool)?p.slice():null,start:[a,b],prev:[a,b],color:tool==='Eraser'?0:rgba($('ink').value)}
+    drag={id:e.pointerId,d,p,selection,pointer:e.pointerType,pos:pos(e),points:[[a,b]],trail:[],operation:e.altKey?'Subtract':e.shiftKey?'Add':operation,source:['Line','Move','Rectangle','Ellipse','Gradient'].includes(tool)?p.slice():null,start:[a,b],prev:[a,b],color:tool==='Eraser'?0:rgba($('ink').value)}
     paint(e)
     if((tool==='Fill'||tool==='Select'&&['Wand','Color'].includes(method))&&e.pointerType!=='touch')end(true)
     else if(d)render(d,t)
@@ -998,9 +1169,15 @@ stage.onpointermove=e=>{
     view()
     return
   }
-  $('coords').textContent=point(e).join(', ')
+  const at=point(e)
+  $('coords').textContent=at.join(', ')
+  if(guideAxes&&(!drag||drag.id===e.pointerId))previewMirrors(e,...at)
   if(drag?.id===e.pointerId){
-    if(drag.pointer==='touch')drag.pos=pos(e)
+    if(e.pointerType!=='touch'&&!e.buttons){finishInterruptedStroke();return}
+    if(drag.pointer==='touch'){
+      drag.pos=pos(e)
+      if(at[0]!==drag.start[0]||at[1]!==drag.start[1])drag.moved=true
+    }
     if(tool==='Pencil'||tool==='Eraser')for(const sample of e.getCoalescedEvents?.()??[])paint(sample)
     if(tool==='Select'&&method==='Lasso')for(const sample of e.getCoalescedEvents?.()??[]){
       const [x,y]=point(sample),a=clamp(x,doc.w),b=clamp(y,doc.h)
@@ -1015,16 +1192,29 @@ stage.onpointermove=e=>{
     zoom(gesture.distance?scale*now.distance/gesture.distance:scale,now.a,now.b)
   }
 }
-stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=e=>{
+stage.onpointerleave=hideMirrors
+function finishPointer(e){
+  if(e.type==='lostpointercapture'&&e.target!==stage)return
+  hideMirrors()
   if(rigDrag?.id===e.pointerId){finishRig(e.type==='pointerup');return}
   if(mousePan?.id===e.pointerId){releaseMousePan();return}
   if(touches.delete(e.pointerId))anchorStart()
   if(drag?.id!==e.pointerId)return
-  if(e.type==='pointerup'&&tool!=='Fill'&&!(tool==='Select'&&['Wand','Color'].includes(method))&&(e.pointerType!=='pen'||tool==='Select'||drag.source))paint(e)
-  end(e.type==='pointerup')
+  if(e.type!=='pointerup'){finishInterruptedStroke();return}
+  if(tool!=='Fill'&&!(tool==='Select'&&['Wand','Color'].includes(method))&&(e.pointerType!=='pen'||tool==='Select'||drag.source))paint(e)
+  end(true)
 }
+// Catch releases outside the stage even when capture was interrupted.
+window.addEventListener('pointerup',finishPointer,true)
+window.addEventListener('pointercancel',finishPointer,true)
+stage.onlostpointercapture=finishPointer
 stage.onwheel=e=>{e.preventDefault();if(!drag&&!mousePan)zoom(scale<1?scale*(e.deltaY>0?.5:2):scale-Math.sign(e.deltaY),...pos(e))}
-function interrupt(){finishRig(false);releaseMousePan();touches.clear();end(false);if(timer){stop();refresh()}}
+function interrupt(){
+  hideMirrors()
+  finishRig(false);releaseMousePan();touches.clear();anchorStart()
+  finishInterruptedStroke()
+  if(timer){stop();refresh()}
+}
 window.onblur=interrupt
 function preserveOnExit(){
   if(!db||!editId||editId===checkpointId||saved===dirty)return
@@ -1037,10 +1227,10 @@ function preserveOnExit(){
   } catch {}
 }
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){preserveOnExit();interrupt()}
+  if(document.hidden){interrupt();preserveOnExit()}
   else if(saved!==dirty)persist()
 })
-window.addEventListener('pagehide',preserveOnExit)
+window.addEventListener('pagehide',()=>{interrupt();preserveOnExit()})
 window.addEventListener('beforeunload',preserveOnExit)
 window.onbeforeunload=e=>{if(drag||saved!==dirty){e.preventDefault();e.returnValue=true}}
 
@@ -1098,7 +1288,7 @@ function openImage(p,w,h,automatic=false){
   pixels(preview,p)
   const note=document.createElement('small')
   let ready,analysis,seq=0
-  const palettes={'Current project':doc.palette,...presets}
+  const palettes={'Current project':doc.palette,...savedPalettes(),...presets}
   const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
     'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background','Sample from preview'],'Background color':hex(p[0]),Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
   const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
@@ -1250,7 +1440,7 @@ async function download(bytes,name){
   const projectFile=new File([bytes],name,{type:name.endsWith('png')?'image/png':'application/octet-stream'})
   const touchAppleDevice=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
-  if(name.endsWith('.pixel')&&touchAppleDevice&&navigator.canShare?.({files:[projectFile]})) {
+  if(!name.endsWith('.png')&&touchAppleDevice&&navigator.canShare?.({files:[projectFile]})) {
     try { await navigator.share({files:[projectFile]});return }
     catch(e){if(e.name==='AbortError')return}
   }
@@ -1275,8 +1465,14 @@ $('export').onclick=()=>modal('Export PNG',{Format:['Current frame','Sprite shee
   await download(new Uint8Array(await blob.arrayBuffer()),'Drawing.png')
 },'Export')
 window.onkeydown=e=>{
-  if(document.querySelector('dialog[open]')||drag||rigDrag||e.target.matches('input,select'))return
+  if(document.querySelector('dialog[open]')||drag||rigDrag)return
   const k=e.key.toLowerCase()
+  if(k==='p'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!rigMode&&$('pixelPerfect')&&
+    (e.target===$('size')||!e.target.matches('input,select'))){
+    if(!e.repeat)$('pixelPerfect').click()
+    return
+  }
+  if(e.target.matches('input,select'))return
   if(e.ctrlKey||e.metaKey){
     const action={a:'Select all',x:'Cut',c:'Copy',v:'Paste in place',i:'Invert',d:'Deselect'}[k]
     if(action){

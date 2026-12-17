@@ -184,7 +184,7 @@ export function bake(d){
   return result
 }
 // Preserve alpha while comparing colors in OKLab.
-function lab(pixel){
+export function lab(pixel){
   const [r,g,b]=[24,16,8].map(n=>{
     const v=(pixel>>>n&255)/255
     return v<=.04045?v/12.92:((v+.055)/1.055)**2.4

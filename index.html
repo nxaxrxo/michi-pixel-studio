@@ -26,9 +26,9 @@
 </main>
 <aside>
 <div class="block">
-<h3>Palette <span class="space"></span><input id="ink" type="color" value="#a34068" aria-label="Custom ink"><small id="color"></small></h3>
+<h3>Palette <button id="palettes" aria-haspopup="dialog"></button><span class="space"></span><input id="ink" type="color" value="#a34068" aria-label="Custom ink"><small id="color"></small></h3>
 <div id="colors"></div>
-<button id="map">Map cel to palette</button>
+<div id="shading"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 18A10 10 0 0 1 7 3a10 10 0 1 0 11 15"/></svg><div id="ramp" aria-label="Shadow, base and light"></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg><button id="map">Map cel to palette</button></div>
 <label>Size <input id="size" type="range" min="1" max="24" value="1"><span id="width">1 px</span></label>
 <label><input id="pressure" type="checkbox"> Pencil pressure</label>
 </div>
