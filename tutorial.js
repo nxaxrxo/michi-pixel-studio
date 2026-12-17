@@ -21,7 +21,7 @@ export const lessons = [
     ['Capture animation','Choose an embedded clip and scrub Time. New animated canvas samples the clip into editable frames. Save a copy of the current canvas before replacing it. Keep the GLB separately.']
   ]],
   ['Files and recovery', [
-    ['Save and open','Use Save editable copy for a portable .pixel file. Use Open to return to it. Local autosave holds the current drawing and recent recovery revisions. Keep separate .pixel backups.'],
+    ['Save and open','Use Save Project to keep a portable .pixel file with layers, frame timing, and rig keys. On iPad, choose Save to Files in the share sheet when available, or look in Downloads. Use Open to reopen the project. Local autosave also holds the current drawing and recent recovery revisions.'],
     ['Recover a pixel grid','Open a PNG, JPEG or WebP, choose Recover grid, and adjust cell sizes and offsets against the preview. Palette mapping in the sidebar uses the closest palette colors.'],
     ['Install and update','On iPad, open the preview in Safari and use Share → Add to Home Screen. Turn on Open as Web App if offered. Open Michi from its kitten icon. When an update icon appears, wait for the local save and tap it. Use a .pixel copy to move artwork between devices.'],
     ['Report a bug','Tell us your device, iPadOS version, what you tapped or drew, and what you expected to happen. A screenshot or disposable sample project is helpful.'],

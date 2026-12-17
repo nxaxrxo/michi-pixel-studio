@@ -1,11 +1,12 @@
 import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,fill,line,angle,rgba,hex,id,limit,separate,remap,rigPoint} from './model.js'
 import {openTutorial} from './tutorial.js'
 import {connectUpdates} from './updates.js'
-import {connect} from './storage.js'
+import {connect, stashInterrupted, interrupted, clearInterrupted} from './storage.js'
 const $=s=>document.getElementById(s)
 const stage=$('stage'),paper=$('paper'),art=$('art'),overlay=$('overlay')
 let doc=project(),i=1,t=0,tool='Pencil',scale=1,x=0,y=0,grid=false,drag,timer,selection
 let db,dirty=0,saved=0,busy=false,undo=[],redo=[],onion=false
+let editId, pendingWrite, checkpointId
 const touches=new Map()
 let gesture, rigMode, rigDrag
 const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h})
@@ -24,14 +25,18 @@ async function persist(){
   busy=true
   try{
     while(saved!==dirty){
-      const rev=dirty
+      const rev=dirty, writeId=editId
       status('Saving…')
-      await db.save(encode(doc))
+      const bytes=encode(doc)
+      pendingWrite={writeId,bytes,head:[db.head()[0]+1,writeId]}
+      await db.save(bytes,writeId)
       saved=rev
+      clearInterrupted(writeId)
+      if(saved===dirty&&checkpointId)clearInterrupted(checkpointId)
     }
     status('Saved locally')
   }catch(e){status(e.message+' · Unsaved, save a copy',true)}
-  finally{busy=false}
+  finally{busy=false;pendingWrite=null}
 }
 function snapshot(){return {doc,i,t}}
 function stop(){clearTimeout(timer);timer=null;pressed($('play'),false)}
@@ -46,9 +51,9 @@ function change(next,ni=i,nt=t,remember=true){
     if(size>64*1024*1024||undo.length-j>64){undo.splice(0,j+1);break}
   }
   const resize=doc.w!==next.w||doc.h!==next.h
-  doc=next;i=ni;t=nt;dirty++
+  doc=next;i=ni;t=nt;dirty++;editId=id()
   if(resize){selection=null;fit()}
-  refresh();persist()
+  persist();refresh()
 }
 function edit(fn,ni=i,nt=t){
   if(drag)return
@@ -224,7 +229,7 @@ const actionIcons = {
     "M3 19V6h6l2 3h10v10zM3 19l3-7h15"
   ],
   "backup": [
-    "Save editable copy",
+    "Save project",
     "M4 4h13l3 3v13H4zM8 4v5h8V4M8 20v-6h8v6"
   ],
   "export": [
@@ -684,7 +689,22 @@ stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=e=>{
 stage.onwheel=e=>{e.preventDefault();if(!drag&&!mousePan)zoom(scale<1?scale*(e.deltaY>0?.5:2):scale-Math.sign(e.deltaY),...pos(e))}
 function interrupt(){finishRig(false);releaseMousePan();touches.clear();end(false);if(timer){stop();refresh()}}
 window.onblur=interrupt
-document.onvisibilitychange=()=>{if(document.hidden)interrupt()}
+function preserveOnExit(){
+  if(!db||!editId||editId===checkpointId||saved===dirty)return
+  try {
+    const pending=pendingWrite
+    const bytes=pending?.writeId===editId?pending.bytes:encode(doc)
+    const parents=[db.head()]
+    if(pending)parents.push(pending.head)
+    if(stashInterrupted(bytes,parents,editId))checkpointId=editId
+  } catch {}
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){preserveOnExit();interrupt()}
+  else if(saved!==dirty)persist()
+})
+window.addEventListener('pagehide',preserveOnExit)
+window.addEventListener('beforeunload',preserveOnExit)
 window.onbeforeunload=e=>{if(drag||saved!==dirty){e.preventDefault();e.returnValue=true}}
 
 $('part').onclick=()=>{
@@ -796,9 +816,16 @@ async function download(bytes,name){
     if(await window.desktop.save(bytes,name))status('Copy written')
     return
   }
+  const projectFile=new File([bytes],name,{type:name.endsWith('png')?'image/png':'application/octet-stream'})
+  const touchAppleDevice=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+  if(name.endsWith('.pixel')&&touchAppleDevice&&navigator.canShare?.({files:[projectFile]})) {
+    try { await navigator.share({files:[projectFile]});return }
+    catch(e){if(e.name==='AbortError')return}
+  }
   const link=document.createElement('a')
   link.download=name
-  link.href=URL.createObjectURL(new Blob([bytes],{type:name.endsWith('png')?'image/png':'application/octet-stream'}))
+  link.href=URL.createObjectURL(projectFile)
   link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),60000)
 }
@@ -833,9 +860,30 @@ window.onkeydown=e=>{
 try{
   db=await connect()
   const row=await db.read()
-  if(row)doc=unpack(row.data)
+  let restored=false
+  if(row?.writeId)clearInterrupted(row.writeId)
+  const checkpoint=interrupted(row)
+  if(checkpoint) {
+    try {
+      doc=unpack(checkpoint.data)
+      editId=checkpoint.writeId
+      checkpointId=editId
+      dirty++
+      restored=true
+    } catch { clearInterrupted(checkpoint.writeId) }
+  }
+  if(!restored&&row) {
+    try { doc=unpack(row.data) }
+    catch {
+      for(const revision of await db.backups()){
+        try {doc=unpack(revision.data);restored=true;editId=id();dirty++;break} catch {}
+      }
+      if(!restored)throw Error('No usable local revision')
+    }
+  }
   i=doc.layers.length-1
-  status(row?'Local drawing restored':'Ready')
+  status(restored?'Recovered the last local drawing':row?'Local drawing restored':'Ready')
+  if(restored)persist()
 }catch(e){status('Could not restore · Check Recovery before drawing',true)}
 refresh();fit()
 new ResizeObserver(fit).observe(stage)
