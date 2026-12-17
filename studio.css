@@ -92,6 +92,7 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:none; ba
 button.icon.primary { background-image:linear-gradient(112deg,#bbabff,#fac0e4);color:#32224d }
 button.icon:focus-visible { background-color:var(--active) }
 #map,#part { width:auto;align-self:start }
+.layers .row #part{margin-top:0;align-self:auto}
 #list .row > button.icon { flex:none }
 #list .row > button:last-child { padding-left:.4rem }
 header { flex-wrap:wrap }

@@ -1,4 +1,18 @@
-import {line} from './model.js'
+import {line,id,limit,prune} from './model.js'
+import {cutout} from './grid.js'
+
+export function removeFlatBackground(d,i,t){
+  const layer=d.layers[i].id,frame=d.frames[t],key=frame.cels[layer],src=d.pixels[key]
+  if(!src||!src.some(c=>c&255))throw Error('Choose a cel with artwork')
+  // An identity grid applies the converter's edge flood without resampling.
+  const axis=n=>Uint32Array.from({length:n+1},(_,j)=>j)
+  const out=src.slice()
+  const result=cutout(src,d.w,d.h,axis(d.w),axis(d.h),out,'auto')
+  if(result==='existing alpha')throw Error('This cel already has a transparent background')
+  if(result!=='removed')throw Error('No distinct flat background found along the edges')
+  if(d.frames.some(f=>f!==frame&&f.cels[layer]===key))frame.cels[layer]=id()
+  d.pixels[frame.cels[layer]]=out
+}
 
 // Temporary masks stay outside the project archive. Null means unrestricted.
 export function mask(bits,w){
@@ -116,6 +130,72 @@ export function transformPixels(dest,source,w,sel,dx,dy,mode='Move'){
     if(source[j]&255)dest[k]=source[j]
   }
   return bits?mask(bits,w):null
+}
+
+function checkCelBudget(d,count){
+  if(count>4096||count*d.w*d.h*4>limit)throw Error('Layer operation exceeds the 4096 cel or 32 MiB artwork limit')
+}
+
+export function cloneLayer(d,i){
+  if(d.layers.length>=64)throw Error('Maximum 64 layers')
+  const src=d.layers[i],copies=new Map()
+  for(const f of d.frames){
+    const key=f.cels[src.id]
+    if(key&&!copies.has(key))copies.set(key,id())
+  }
+  checkCelBudget(d,Object.keys(d.pixels).length+copies.size)
+  const copy={...src,id:id(),keys:{...src.keys},name:src.name.slice(0,95)+' copy'}
+  d.layers.splice(i+1,0,copy)
+  // cel() detaches on write. Preserve links within the copy only.
+  for(const [old,key] of copies)d.pixels[key]=d.pixels[old]
+  for(const f of d.frames)if(f.cels[src.id])f.cels[copy.id]=copies.get(f.cels[src.id])
+}
+
+function over(top,bottom,opacity,baseOpacity){
+  const a=(top&255)*opacity,b=(bottom&255)*baseOpacity*(1-a/255)
+  const alpha=a+b
+  if(alpha<.5)return 0
+  if(!b)return (top&0xffffff00)|Math.round(alpha)
+  if(!a)return (bottom&0xffffff00)|Math.round(alpha)
+  let result=Math.round(alpha)
+  for(let shift=8;shift<=24;shift+=8){
+    result|=Math.round(((top>>>shift&255)*a+(bottom>>>shift&255)*b)/alpha)<<shift
+  }
+  return result
+}
+
+export function mergeDown(d,i){
+  const top=d.layers[i],base=d.layers[i-1]
+  if(!base)throw Error('Select a layer above the bottom layer')
+  for(const l of [top,base]){
+    if(l.locked||!l.visible)throw Error('Show and unlock both layers before merging')
+    if(l.parent||Object.keys(l.keys).length||d.layers.some(child=>child.parent===l.id))
+      throw Error('Bake the rig before merging these layers')
+  }
+  // Different combinations of linked cels can produce more cels than the inputs.
+  // Count them before allocating, including keys still used by unrelated layers.
+  const pairs=new Map(),retained=new Set()
+  const plan=d.frames.map(({cels})=>{
+    for(const [layer,key] of Object.entries(cels))if(layer!==top.id&&layer!==base.id)retained.add(key)
+    const upper=cels[top.id],lower=cels[base.id]
+    if(!upper&&!lower)return
+    const pair=(upper??'')+':'+(lower??'')
+    if(!pairs.has(pair))pairs.set(pair,{key:id(),upper,lower})
+    return pairs.get(pair).key
+  })
+  checkCelBudget(d,retained.size+pairs.size)
+  for(const {key,upper,lower} of pairs.values()){
+    const src=d.pixels[upper],dst=d.pixels[lower],out=new Uint32Array(d.w*d.h)
+    for(let j=0;j<out.length;j++)out[j]=over(src?.[j],dst?.[j],top.opacity,base.opacity)
+    d.pixels[key]=out
+  }
+  d.frames.forEach(({cels},n)=>{
+    delete cels[top.id]
+    if(plan[n])cels[base.id]=plan[n]
+  })
+  base.opacity=1
+  d.layers.splice(i,1)
+  prune(d)
 }
 
 export function deleteFrame(d,t){

@@ -1,4 +1,4 @@
-import {scalePixels,cleanDab,mask,combine,shape,polygon,region,resizeMask,transformPixels,deleteFrame} from './editing.js'
+import {scalePixels,cleanDab,mask,combine,shape,polygon,region,resizeMask,transformPixels,deleteFrame,removeFlatBackground,cloneLayer,mergeDown} from './editing.js'
 import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,line,angle,rgba,hex,id,limit,separate,remap,rigPoint,presets,parsePalette,indexedPNG} from './model.js'
 import {openTutorial} from './tutorial.js'
 import {connectUpdates} from './updates.js'
@@ -40,7 +40,7 @@ async function persist(){
   finally{busy=false;pendingWrite=null}
 }
 function snapshot(){return {doc,i,t,selection}}
-function stop(){clearTimeout(timer);timer=null;pressed($('play'),false);frameControls()}
+function stop(){const playing=!!timer;clearTimeout(timer);timer=null;if(playing)drawGhosts();pressed($('play'),false);frameControls()}
 function change(next,ni=i,nt=t,remember=true,nextMask=selection){
   prune(next)
   stop()
@@ -107,6 +107,17 @@ function drawOverlay(){
     for(let j=0;j<overlay.width;j+=scale)g.fillRect(j,0,1,overlay.height)
     for(let j=0;j<overlay.height;j+=scale)g.fillRect(0,j,overlay.width,1)
   }
+  if(guideAxes&&!rigMode){
+    const w=overlay.width,h=overlay.height
+    g.save()
+    g.beginPath()
+    if(guideAxes&1){g.moveTo(w/2,0);g.lineTo(w/2,h)}
+    if(guideAxes&2){g.moveTo(0,h/2);g.lineTo(w,h/2)}
+    g.lineWidth=1.5;g.setLineDash([5,4])
+    g.strokeStyle='#e2baffbd';g.stroke()
+    g.lineDashOffset=5;g.strokeStyle='#3918637a';g.stroke()
+    g.restore()
+  }
   if(rigMode)drawRig(g,rigDrag?.preview??doc)
   if(selection){
     const {bits,box:[left,top,w,h]}=selection
@@ -146,7 +157,7 @@ function view(){
   y=Math.round(Math.max(24-h,Math.min(stage.clientHeight-24,y)))
   Object.assign(paper.style,{width:w+'px',height:h+'px',left:x+'px',top:y+'px'})
   $('zoom').textContent=Math.round(scale*100)+'%'
-  drawOverlay();if(onion)scene()
+  drawOverlay()
 }
 function fit(){
   const w=stage.clientWidth,h=stage.clientHeight
@@ -168,15 +179,51 @@ function ink(value){
   $('ink').value=value;$('color').textContent=value.toUpperCase()
   for(const b of $('colors').children)pressed(b,b.title===value)
 }
+// Composite neighboring frames separately from art, sampling and exports.
+// The display scales this canvas with the paper, so zooming reuses the ghosts.
+const ghosts=canvas(1,1)
+ghosts.id='onion-preview'
+ghosts.hidden=true
+ghosts.setAttribute('aria-hidden','true')
+overlay.before(ghosts)
+const onionKey='michi-onion'
+let skins={before:1,after:0,opacity:25,tint:false}
+const validCount=n=>Number.isInteger(n)&&n>=0&&n<=3
+try{
+  const v=JSON.parse(localStorage.getItem(onionKey))
+  if(v&&validCount(v.before)&&validCount(v.after)&&v.before+v.after>0&&
+     Number.isInteger(v.opacity)&&v.opacity>0&&v.opacity<=100&&typeof v.tint==='boolean')skins=v
+}catch{}
+let ghostCache
+function drawGhosts(){
+  ghosts.hidden=!onion||!!timer||doc.frames.length===1
+  if(ghosts.hidden){ghostCache=null;return}
+  if(ghostCache?.doc===doc&&ghostCache.t===t&&ghostCache.skins===skins)return
+  ghosts.width=doc.w;ghosts.height=doc.h
+  const g=ctx(ghosts),tmp=canvas(doc.w,doc.h),preview=ctx(tmp)
+  // Paint distant frames first and fade them with distance.
+  for(let distance=Math.max(skins.before,skins.after);distance>0;distance--){
+    for(const dir of [-1,1]){
+      const n=t+dir*distance
+      if(!doc.frames[n]||distance>(dir<0?skins.before:skins.after))continue
+      render(doc,n,tmp)
+      if(skins.tint){
+        preview.save()
+        preview.globalCompositeOperation='source-atop'
+        preview.fillStyle=dir<0?'#ff739e':'#55e4bf'
+        preview.globalAlpha=.8
+        preview.fillRect(0,0,doc.w,doc.h)
+        preview.restore()
+      }
+      g.globalAlpha=skins.opacity/(100*distance)
+      g.drawImage(tmp,0,0)
+    }
+  }
+  ghostCache={doc,t,skins}
+}
 function scene(){
   render(doc,t)
-  if(onion&&t>0&&!timer){
-    const g=ctx(overlay)
-    g.imageSmoothingEnabled=false
-    g.globalAlpha=.25
-    g.drawImage(render(doc,t-1,canvas(doc.w,doc.h)),0,0,overlay.width,overlay.height)
-    g.globalAlpha=1
-  }
+  drawGhosts()
 }
 function refresh(){
   drawOverlay();scene()
@@ -194,6 +241,8 @@ function refresh(){
   })
   $('opacity').value=doc.layers[i].opacity*100
   pressed($('lock'),doc.layers[i].locked)
+  $('cloneLayer').disabled=doc.layers.length>=64
+  $('mergeDown').disabled=i===0
   $('colors').replaceChildren()
   for(const h of doc.palette)button($('colors'),'',()=>ink(h),h).style.background=h
   ink($('ink').value)
@@ -252,6 +301,7 @@ const actionIcons = {
   deleteFrame:['Delete frame','M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
   earlier:['Move frame earlier','M5 5v14m14-7H9m5-5-5 5 5 5'],
   later:['Move frame later','M19 5v14M5 12h10m-5-5 5 5-5 5'],
+  removeBg:["Remove flat background from current cel","M3 5v4M3 5h4M17 5h4v4M3 15v4h4M21 15v4h-4M7 16l8-8 2 2-8 8H7zM11 12l2 2M8 7V3M6 5h4"],
   convert:["Precision pixel converter","M3 4h7v7H3zM14 4h3v3h-3zM3 15h4v4H3zM12 16h9m-4-4 4 4-4 4"],
   "apply-update":["Apply app update","M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"],
   "models-button":["3D to pixels","M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"],
@@ -308,6 +358,14 @@ const actionIcons = {
   "add": [
     "Add layer",
     "M12 5v14M5 12h14"
+  ],
+  "cloneLayer": [
+    "Duplicate layer across all frames",
+    "M4 14V4h10M9 9h11v11H9zM12 14.5h5M14.5 12v5"
+  ],
+  "mergeDown": [
+    "Merge down across all frames",
+    "M4 4h16M12 8v8m-4-4 4 4 4-4M4 20h16"
   ],
   "part": [
     "Cut selection to layer",
@@ -378,7 +436,10 @@ function icon(b,k,title=k){
 }
 let method='Box',operation='Replace',tolerance=0,allLayers=false,globalFill=false
 let solid=false,round=false,clean=false,poly=[],clipboard=null
+let mirrorX=false,mirrorY=false,guideAxes=0
 const choices={
+  MirrorX:'M12 2v20M3 17h6V7zM21 17h-6V7z',
+  MirrorY:'M2 12h20M7 3v6h10zM7 21v-6h10z',
   Box:'M4 4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6m0-4V4',
   Oval:'M10 5C6 5 3 8 3 11m0 3c1 3 4 5 7 5m4 0c4 0 7-3 7-6m0-3c-1-3-4-5-7-5',
   Lasso:'M8 16C-1 14 2 4 13 4c11 0 11 13-1 13M8 16c-4 0-3 5 1 4 4-2 2-6-1-4m3 2 4 3',
@@ -412,8 +473,18 @@ function toolOptions(){
       add(name,name+' selection',operation===name,()=>operation=operation===name?'Replace':name)
   }
   if(['Rectangle','Ellipse'].includes(tool))add('Solid','Filled shape',solid,()=>solid=!solid)
-  if(['Pencil','Line','Eraser','Ellipse','Rectangle'].includes(tool))
+  const canMirror=['Pencil','Line','Eraser','Ellipse','Rectangle'].includes(tool)
+  if(canMirror){
     add('Round','Round brush',round,()=>round=!round)
+    add('MirrorX','Mirror left and right',mirrorX,()=>mirrorX=!mirrorX)
+    add('MirrorY','Mirror top and bottom',mirrorY,()=>mirrorY=!mirrorY)
+  }
+  const axes=canMirror?Number(mirrorX)+2*Number(mirrorY):0
+  if(guideAxes!==axes){
+    guideAxes=axes
+    drawOverlay()
+    if(onion)scene()
+  }
   if(tool==='Pencil')add('Clean','Pixel-perfect corners (1 px)',clean,()=>{
     clean=!clean
     if(clean){$('size').value=1;$('size').oninput()}
@@ -583,6 +654,8 @@ $('plus').onclick=()=>zoom(scale<1?scale*2:scale+1)
 $('minus').onclick=()=>zoom(scale-1)
 $('lock').onclick=()=>edit((d,l)=>l.locked=!l.locked)
 $('opacity').onchange=e=>edit((d,l)=>l.opacity=e.target.value/100)
+$('cloneLayer').onclick=()=>edit(d=>cloneLayer(d,i),i+1)
+$('mergeDown').onclick=()=>edit(d=>mergeDown(d,i),i-1)
 $('add').onclick=()=>edit(d=>d.layers.push(layer('Layer '+(d.layers.length+1))),doc.layers.length)
 $('remove').onclick=()=>{if(doc.layers.length>1)edit((d,l)=>{
   d.layers.splice(i,1)
@@ -608,18 +681,49 @@ $('deleteFrame').onclick=()=>edit(d=>deleteFrame(d,t),i,Math.min(t,doc.frames.le
 $('append').onclick=()=>edit(d=>d.frames.splice(t+1,0,frame()),i,t+1)
 $('copy').onclick=()=>edit(d=>duplicate(d,t),i,t+1)
 $('link').onclick=()=>edit(d=>duplicate(d,t,true),i,t+1)
-$('frame').onclick=()=>modal('Frame '+(t+1),{Milliseconds:doc.frames[t].ms,Action:['Set duration','Unlink cel','Delete frame']},v=>{
-  const del=v.Action==='Delete frame'
-  if(del&&doc.frames.length===1)throw Error('Keep at least one frame')
-  edit((d,l,f)=>{
-    if(del)deleteFrame(d,t)
-    else if(v.Action==='Unlink cel'){
-      if(f.cels[l.id]){const k=id();d.pixels[k]=d.pixels[f.cels[l.id]];f.cels[l.id]=k}
-    }else f.ms=v.Milliseconds
-  },i,del?Math.min(t,doc.frames.length-2):t)
-})
+$('frame').onclick=()=>{
+  const counts=['0','1','2','3']
+  const values=modal('Frame '+(t+1),{
+    Milliseconds:doc.frames[t].ms,Action:['Set duration','Unlink cel','Delete frame'],
+    heading:Object.assign(document.createElement('h4'),{textContent:'Onion skin'}),
+    'Previous frames':counts,'Next frames':counts,'Opacity (%)':skins.opacity,
+    'Onion colors':['Original','Rose before, mint after']
+  },v=>{
+    const del=v.Action==='Delete frame'
+    if(del&&doc.frames.length===1)throw Error('Keep at least one frame')
+    if(v.Action==='Set duration'&&(!Number.isInteger(v.Milliseconds)||v.Milliseconds<1||v.Milliseconds>60000))
+      throw Error('Use 1–60000 milliseconds')
+    const before=+v['Previous frames'],after=+v['Next frames']
+    const opacity=+v['Opacity (%)'],tint=v['Onion colors']!=='Original'
+    if(!before&&!after)throw Error('Choose a previous or next frame, or toggle the onion off')
+    if(before!==skins.before||after!==skins.after||opacity!==skins.opacity||tint!==skins.tint){
+      skins={before,after,opacity,tint}
+      try{localStorage.setItem(onionKey,JSON.stringify(skins))}catch{}
+      onion=true
+      pressed($('onion'),true)
+      drawGhosts()
+    }
+    if(v.Action==='Set duration'&&v.Milliseconds===doc.frames[t].ms)return
+    edit((d,l,f)=>{
+      if(del)deleteFrame(d,t)
+      else if(v.Action==='Unlink cel'){
+        if(f.cels[l.id]){const k=id();d.pixels[k]=d.pixels[f.cels[l.id]];f.cels[l.id]=k}
+      }else f.ms=v.Milliseconds
+    },i,del?Math.min(t,doc.frames.length-2):t)
+  })
+  values['Previous frames'].value=skins.before
+  values['Next frames'].value=skins.after
+  values['Onion colors'].selectedIndex=Number(skins.tint)
+  const opacity=values['Opacity (%)']
+  opacity.type='range';opacity.min=1;opacity.max=100
+  const percent=document.createElement('span')
+  opacity.parentElement.append(percent)
+  opacity.oninput=()=>{percent.textContent=opacity.value+'%'}
+  opacity.oninput()
+}
 $('play').onclick=()=>{
   if(timer){stop();refresh();return}
+  ghosts.hidden=true;ghostCache=null
   pressed($('play'),true);drawOverlay()
   function tick(){
     timer=setTimeout(()=>{
@@ -760,22 +864,47 @@ function paint(e){
     if(source)p.set(source)
     let size=Number($('size').value)
     if($('pressure').checked&&e.pointerType==='pen'&&e.pressure)size=Math.max(1,Math.round(size*e.pressure))
+    // Reflect the footprint, including even brush sizes. Clip each copy
+    // independently so an asymmetric selection stays protected.
+    function put(x,y){
+      const nx=w-1-x,ny=h-1-y
+      if(clean&&tool==='Pencil'&&size===1&&(mirrorX||mirrorY)){
+        // Coincident copies on odd-size axes must remember the same
+        // pre-stroke color when corner cleanup rolls a point back.
+        const trails=drag.mirrors??=[[],[],[],[]]
+        const points=[[x,y],mirrorX&&[nx,y],mirrorY&&[x,ny],mirrorX&&mirrorY&&[nx,ny]]
+        const prior=points.map(pt=>pt&&p[pt[1]*w+pt[0]])
+        points.forEach((pt,k)=>{
+          if(!pt)return
+          const j=pt[1]*w+pt[0],trail=trails[k]
+          if(selection&&!selection.bits[j]){trail.length=0;return}
+          if(trail.at(-1)?.j===j)return
+          cleanDab(trail,p,w,pt[0],pt[1],color)
+          trail.at(-1).prior=prior[k]
+        })
+        return
+      }
+      const j=y*w+x
+      if(!selection||selection.bits[j]){
+        if(clean&&tool==='Pencil'&&size===1)cleanDab(drag.trail,p,w,x,y,color)
+        else p[j]=color
+      }
+      if(mirrorX&&(!selection||selection.bits[y*w+nx]))p[y*w+nx]=color
+      if(mirrorY&&(!selection||selection.bits[ny*w+x]))p[ny*w+x]=color
+      if(mirrorX&&mirrorY&&(!selection||selection.bits[ny*w+nx]))p[ny*w+nx]=color
+    }
     function dab(cx,cy){
       for(let j=0;j<size;j++)for(let k=0;k<size;k++){
         if(round&&(2*k+1-size)**2+(2*j+1-size)**2>size*size)continue
         const xx=cx+k-Math.floor(size/2),yy=cy+j-Math.floor(size/2)
-        const n=yy*w+xx
-        if(xx>=0&&xx<w&&yy>=0&&yy<h&&(!selection||selection.bits[n])){
-          if(tool==='Pencil'&&clean&&size===1)cleanDab(drag.trail,p,w,xx,yy,color)
-          else p[n]=color
-        }
+        if(xx>=0&&xx<w&&yy>=0&&yy<h)put(xx,yy)
       }
     }
     if(tool==='Rectangle'||tool==='Ellipse'){
       const bits=shape(w,h,start,[a,b],tool==='Ellipse',solid)
       for(let j=0;j<bits.length;j++)if(bits[j]){
         if(!solid)dab(j%w,Math.floor(j/w))
-        else if(!selection||selection.bits[j])p[j]=color
+        else put(j%w,Math.floor(j/w))
       }
     }else line(...(tool==='Line'?start:prev),a,b,dab)
   }
@@ -920,7 +1049,12 @@ $('part').onclick=()=>{
   const d=fork(doc)
   try{separate(d,i,t,selection.box,selection.bits);change(d,i+1,t,true,null)}catch(e){error(e)}
 }
-$('onion').onclick=()=>{onion=!onion;pressed($('onion'),onion);refresh()}
+pressed($('onion'),false)
+$('onion').onclick=()=>{
+  onion=!onion
+  pressed($('onion'),onion)
+  if(timer){stop();refresh()}else drawGhosts()
+}
 $('map').onclick=()=>{
   const d=fork(doc),l=d.layers[i]
   if(l.locked||!d.frames[t].cels[l.id])return status('Choose an unlocked cel with artwork',true)
@@ -929,8 +1063,8 @@ $('map').onclick=()=>{
   modal('Map cel to palette',{preview},()=>change(d))
 }
 document.addEventListener('click',e=>{if(drag||rigDrag){e.preventDefault();e.stopPropagation()}},true)
-function replace(d){
-  change(d,d.layers.length-1,0,true,null);fit()
+function replace(d,active=d.layers.length-1){
+  change(d,active,0,true,null);fit()
 }
 $('new').onclick=()=>{
   const sizes=['Custom','16 × 16','32 × 32','64 × 64','128 × 128','256 × 256']
@@ -954,6 +1088,10 @@ $('restore').onclick=async()=>{
     modal('Restore previous revision',{Revision:choices},v=>replace(unpack(rows[choices.indexOf(v.Revision)].data)),'Restore')
   }catch(e){error(e)}
 }
+$('removeBg').onclick=()=>{
+  if(!writable())return status('Choose an unlocked, visible, unposed layer',true)
+  edit(d=>removeFlatBackground(d,i,t))
+}
 function openImage(p,w,h,automatic=false){
   const worker=new Worker('./grid.js',{type:'module'})
   const preview=canvas(w,h)
@@ -962,20 +1100,32 @@ function openImage(p,w,h,automatic=false){
   let ready,analysis,seq=0
   const palettes={'Current project':doc.palette,...presets}
   const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
-    'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background'],Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
+    'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background','Sample from preview'],'Background color':hex(p[0]),Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
   const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
     if(v.Mode==='Original'){
-      const d=project(w,h);cel(d,0,0).set(p);replace(d);return
+      const d=project(w,h);cel(d,0,0).set(p);replace(d,0);return
     }
     if(!ready)throw Error('Wait for a valid preview')
     const d=project(ready.width,ready.height)
     if(ready.palette)d.palette=ready.palette
     cel(d,0,0).set(ready.out)
-    replace(d)
+    replace(d,0)
     if(ready.palette)ink(ready.palette[0])
   },'Import')
   $('dialog').addEventListener('close',()=>worker.terminate(),{once:true})
   const adaptive=['Output width','Output height','Color limit'],classic=['Width','Height','X','Y']
+  const sample=controls['Background color']
+  sample.type='color'
+  preview.onclick=e=>{
+    if(controls.Background.value!=='Sample from preview'||controls.Mode.value!=='Precision pixels')return
+    const r=preview.getBoundingClientRect()
+    const fit=Math.min(r.width/preview.width,r.height/preview.height)
+    const u=.5+(e.clientX-r.left-r.width/2)/(fit*preview.width)
+    const v=.5+(e.clientY-r.top-r.height/2)/(fit*preview.height)
+    if(u<0||u>=1||v<0||v>=1)return
+    sample.value=hex(p[Math.floor(v*h)*w+Math.floor(u*w)])
+    request()
+  }
   controls['Hex colors'].placeholder='#181425, #ffffff'
   if(automatic)controls.Mode.value='Precision pixels'
   const slider=controls['Grid scale']
@@ -996,6 +1146,9 @@ function openImage(p,w,h,automatic=false){
     const names=mode==='Original'?[]:mode==='Precision pixels'?adaptive:classic
     for(const key of [...adaptive,...classic])controls[key].parentElement.style.display=names.includes(key)?'flex':'none'
     const choice=controls.Palette.value
+    const sampling=names===adaptive&&controls.Background.value==='Sample from preview'
+    sample.parentElement.style.display=sampling?'flex':'none'
+    preview.style.cursor=sampling?'crosshair':''
     controls.Background.parentElement.style.display=names===adaptive?'flex':'none'
     controls.Palette.parentElement.style.display=names===adaptive?'flex':'none'
     controls['Hex colors'].parentElement.style.display=names===adaptive&&choice==='Custom'?'flex':'none'
@@ -1023,7 +1176,7 @@ function openImage(p,w,h,automatic=false){
       }
       if(names===adaptive&&controls.Background.value!=='Keep'){
         pending.args[3]??=null
-        pending.args.push('auto')
+        pending.args.push(sampling?sample.value:'auto')
       }
       sendLatest()
     }

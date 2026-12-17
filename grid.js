@@ -459,6 +459,32 @@ function protectDetails(p,w,h,xs,ys,out){
     const col=xs.findIndex(v=>v>cx)-1,row=ys.findIndex(v=>v>cy)-1
     const j=row*width+col
     if(!occupied?.[j]&&luminance(out[j])<160)out[j]=p[peak]
+    // A subcell glint loses its contrast if the dark surround is sampled
+    // away. Restore at most one backed edge, only for fully enclosed marks.
+    if(dark===12&&size<area*.6&&gray[peak]>=245&&luminance(out[j])>215){
+      let candidate=-1,confidence=0,ink=0,neighbors=0
+      for(const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0]]){
+        const u=col+dx,v=row+dy
+        if(u<0||v<0||u>=width||v>=height)continue
+        const k=v*width+u
+        if((out[k]&255)&&luminance(out[k])<120){neighbors++;continue}
+        if(occupied?.[k]||!(out[k]&255)||luminance(out[k])>=250)continue
+        let support=0,shade=0
+        // Sample three rays toward this side beyond the glint itself.
+        for(const d of [.52,.68,.84])for(const offset of [-.17,0,.17]){
+          const a=Math.round(cx+(dx*d-dy*offset)*w/width)
+          const b=Math.round(cy+(dy*d+dx*offset)*h/height)
+          if(a<0||b<0||a>=w||b>=h)continue
+          const s=b*w+a
+          if(gray[s]<100&&(p[s]&255)>160){
+            support++
+            if(!shade||gray[s]<luminance(shade))shade=p[s]
+          }
+        }
+        if(support>confidence){confidence=support;candidate=k;ink=shade}
+      }
+      if(neighbors>=1&&confidence>=5)out[candidate]=ink
+    }
     if(!highlight||gray[peak]>luminance(highlight))highlight=p[peak]
   }
   return highlight
@@ -483,7 +509,7 @@ function near(a,b,t){
 }
 // Segment in source space to protect enclosed colors. Keep the original
 // contrast while tracing strokes, then remove the matte before quantizing.
-function cutout(p,w,h,xs,ys,out,mode){
+export function cutout(p,w,h,xs,ys,out,mode){
   const explicit=/^#[0-9a-f]{6}$/i.test(mode)
   if(!explicit&&mode!=='auto')throw Error('Use auto, keep or a six-digit background color')
   const bg=explicit?parseInt(mode.slice(1)+'ff',16):borderColor(p,w,h,16)
