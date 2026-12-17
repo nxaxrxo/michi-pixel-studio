@@ -755,7 +755,7 @@ function openImage(p,w,h,automatic=false){
   let ready,analysis,seq=0
   const palettes={'Current project':doc.palette,...presets}
   const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
-    'Grid scale':100,'Output width':1,'Output height':1,Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
+    'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background'],Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
   const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
     if(v.Mode==='Original'){
       const d=project(w,h);cel(d,0,0).set(p);replace(d);return
@@ -789,6 +789,7 @@ function openImage(p,w,h,automatic=false){
     const names=mode==='Original'?[]:mode==='Precision pixels'?adaptive:classic
     for(const key of [...adaptive,...classic])controls[key].parentElement.style.display=names.includes(key)?'flex':'none'
     const choice=controls.Palette.value
+    controls.Background.parentElement.style.display=names===adaptive?'flex':'none'
     controls.Palette.parentElement.style.display=names===adaptive?'flex':'none'
     controls['Hex colors'].parentElement.style.display=names===adaptive&&choice==='Custom'?'flex':'none'
     controls['Color limit'].parentElement.style.display=names===adaptive&&choice==='Automatic'?'flex':'none'
@@ -812,6 +813,10 @@ function openImage(p,w,h,automatic=false){
           pending.args[2]=0
           pending.args.push(palette)
         }catch(e){pending=null;note.textContent=e.message;return}
+      }
+      if(names===adaptive&&controls.Background.value!=='Keep'){
+        pending.args[3]??=null
+        pending.args.push('auto')
       }
       sendLatest()
     }
@@ -842,7 +847,7 @@ function openImage(p,w,h,automatic=false){
       preview.width=result.width;preview.height=result.height;pixels(preview,result.out)
       const explanation=controls.Mode.value==='Recover grid'?'partial cells trimmed':
         analysis.strong?'repeated grid detected':'irregular edges · check output size'
-      note.textContent='Recovered · '+result.width+' × '+result.height+' · '+explanation
+      note.textContent='Recovered · '+result.width+' × '+result.height+' · '+explanation+(result.matte==='uncertain'?' · no clear background found':result.matte==='removed'?' · background removed':'')
       return
     }
     analysis=result

@@ -463,6 +463,63 @@ function protectDetails(p,w,h,xs,ys,out){
   }
   return highlight
 }
+// Require agreement around the perimeter, not just at the top-left.
+// A flat border is evidence for a matte only when a sprite is requested.
+function borderColor(p,w,h,tolerance){
+  const ring=[]
+  for(let x=0;x<w;x++)ring.push(p[x],p[(h-1)*w+x])
+  for(let y=1;y<h-1;y++)ring.push(p[y*w],p[y*w+w-1])
+  const median=shift=>{
+    const values=ring.map(v=>(v>>>shift)&255).sort((a,b)=>a-b)
+    return values[Math.floor(values.length/2)]
+  }
+  const bg=((median(24)<<24)|(median(16)<<16)|(median(8)<<8)|median(0))>>>0
+  return ring.filter(c=>near(c,bg,tolerance)).length>=ring.length*.9?bg:null
+}
+function near(a,b,t){
+  if(!(a&255)&&!(b&255))return true
+  return Math.abs((a>>>24)-(b>>>24))<=t&&Math.abs((a>>>16&255)-(b>>>16&255))<=t&&
+    Math.abs((a>>>8&255)-(b>>>8&255))<=t&&Math.abs((a&255)-(b&255))<=t
+}
+// Segment in source space to protect enclosed colors. Keep the original
+// contrast while tracing strokes, then remove the matte before quantizing.
+function cutout(p,w,h,xs,ys,out,mode){
+  const explicit=/^#[0-9a-f]{6}$/i.test(mode)
+  if(!explicit&&mode!=='auto')throw Error('Use auto, keep or a six-digit background color')
+  const bg=explicit?parseInt(mode.slice(1)+'ff',16):borderColor(p,w,h,16)
+  if(bg===null)return 'uncertain'
+  if((bg&255)<240)return 'existing alpha'
+  const queue=new Int32Array(p.length),seen=new Uint8Array(p.length)
+  let count=0
+  function visit(j){
+    if(!seen[j]&&near(p[j],bg,16)){seen[j]=1;queue[count++]=j}
+  }
+  for(let x=0;x<w;x++){visit(x);visit((h-1)*w+x)}
+  for(let y=0;y<h;y++){visit(y*w);visit(y*w+w-1)}
+  for(let i=0;i<count;i++){
+    const j=queue[i]
+    if(j%w)visit(j-1)
+    if(j%w<w-1)visit(j+1)
+    if(j>=w)visit(j-w)
+    if(j+w<p.length)visit(j+w)
+  }
+  if(!count||count===p.length)return 'uncertain'
+  const clear=[]
+  let visible=0
+  for(let y=0,j=0;y<ys.length-1;y++)for(let x=0;x<xs.length-1;x++,j++){
+    if(!(out[j]&255))continue
+    visible++
+    if(!near(out[j],bg,16))continue
+    let matches=0
+    for(let v=ys[y];v<ys[y+1];v++)for(let u=xs[x];u<xs[x+1];u++)matches+=seen[v*w+u]
+    if(matches*4>=(ys[y+1]-ys[y])*(xs[x+1]-xs[x]))clear.push(j)
+  }
+  if(!clear.length||clear.length===visible)return 'uncertain'
+  for(const j of clear)out[j]=0
+  return 'removed'
+}
+
+
 // Sample a regular subgrid before palette reduction. Components are measured
 // in fractions of an output cell so one large source doesn't dominate cost.
 function reconstruct(p,w,h,width,height,out){
@@ -578,12 +635,9 @@ function reconstruct(p,w,h,width,height,out){
   if(!tiny)return
   // On flat backdrops, separate detached islands from the silhouette.
   // Reserve one coherent mark per island and leave breathing room.
-  const bg=samples[0]
-  const similar=c=>Math.abs((c>>>24)-(bg>>>24))<26&&Math.abs((c>>>16&255)-(bg>>>16&255))<26&&
-    Math.abs((c>>>8&255)-(bg>>>8&255))<26&&Math.abs((c&255)-(bg&255))<25
-  let border=0
-  for(let i=0;i<W;i++)border+=similar(samples[i])+similar(samples[W*(H-1)+i])
-  if(border>W*1.85&&width>5&&height>5){
+  const bg=borderColor(samples,W,H,25)
+  const similar=c=>near(c,bg,25)
+  if(bg!==null&&width>5&&height>5){
     const islands=[],detached=new Uint8Array(out.length),mask=new Uint8Array(out.length),detail=new Uint32Array(out.length)
     for(let i=0;i<samples.length;i++)labels[i]=similar(samples[i])?0:1
     components((type,size,l,r,t,b)=>{
@@ -692,7 +746,7 @@ function reconstruct(p,w,h,width,height,out){
 }
 
 
-export function precision(p,w,h,analysis,width,height,colors=0,palette=null){
+export function precision(p,w,h,analysis,width,height,colors=0,palette=null,background="keep"){
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>w||height>h)
     throw Error('Choose a target size within the original image')
   if(!Number.isInteger(colors)||colors<0||colors>256)throw Error('Use 0–256 colors')
@@ -709,9 +763,10 @@ export function precision(p,w,h,analysis,width,height,colors=0,palette=null){
     highlight=protectDetails(p,w,h,xs,ys,out)
     if((!snap||width<analysis.width*.7&&height<analysis.height*.7)&&Math.max(width,height)<=192&&w/width>=6&&h/height>=6)reconstruct(p,w,h,width,height,out)
   }
-  if(palette)return {width,height,out:remap(out,palette),palette}
+  const matte=background==='keep'?'kept':cutout(p,w,h,xs,ys,out,background)
+  if(palette)return {width,height,out:remap(out,palette),palette,matte}
   if(colors)reduceColors(out,colors,highlight)
-  return {width,height,out}
+  return {width,height,out,matte}
 }
 let source,analysis
 if(typeof self!=='undefined'&&typeof document==='undefined')self.onmessage=({data})=>{
