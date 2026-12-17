@@ -89,14 +89,14 @@ export function analyze(p,w,h){
   const fallback=Math.max(1,Math.max(w,h)/64)
   const estimates=[x,y].map(axis=>axis.strength>.4?axis.step:axis.mode||fallback)
   if(!strong){
-    const shared=estimates[0]/estimates[1]
-    if(shared>.75&&shared<1.33)estimates.fill((estimates[0]+estimates[1])/2)
+    // Irregular artwork has no reliable evidence for rectangular pixels.
+    estimates.fill((estimates[0]+estimates[1])/2)
   }
   const width=Math.max(1,Math.round(w/estimates[0]))
   const height=Math.max(1,Math.round(h/estimates[1]))
   return {x:x.edges,y:y.edges,width,height,strong}
 }
-function boundaries(edges,count){
+function boundaries(edges,count,snap=true){
   const length=edges.length,step=length/count
   const result=new Uint32Array(count+1)
   result[count]=length
@@ -104,7 +104,7 @@ function boundaries(edges,count){
     const center=i*step
     let chosen=Math.round(center),score=0
     // Disjoint windows prevent crossed boundaries or lost cells.
-    for(let j=Math.ceil(center-.42*step);j<=center+.42*step;j++){
+    if(snap)for(let j=Math.ceil(center-.42*step);j<=center+.42*step;j++){
       const weight=edges[j]*(1-Math.abs(center-j)/step)
       if(weight>score){chosen=j;score=weight}
     }
@@ -164,17 +164,211 @@ function reduceColors(pixels,cap,highlight){
     if(c&255)pixels[i]=(bins.get(c&0xf8f8f800).match&0xffffff00)|(c&255)
   }
 }
-// Find narrow contrasting strokes along both axes. Multiple parallel
-// scanlines must agree before moving an edge into a neighboring cell.
 function luminance(c){
   if((c&255)<128)return 255
   return ((c>>>24)*54+(c>>>16&255)*183+(c>>>8&255)*19)>>8
 }
+// Measure thin light and dark runs against both flanks. Several
+// thresholds capture shaded strokes. Adjacent rows must support them.
+function traceLines(p,gray,w,xs,ys,out){
+  const width=xs.length-1
+  const best=new Float32Array(out.length),ink=new Uint32Array(out.length)
+  for(const vertical of [false,true]){
+    const along=vertical?ys:xs,across=vertical?xs:ys
+    const length=along.at(-1),stride=vertical?w:1,step=length/(along.length-1)
+    const index=(x,y)=>vertical?x*width+y:y*width+x
+    const votes=new Float32Array(out.length),colors=new Uint32Array(out.length)
+    for(const level of [37,72,140,204]){
+      votes.fill(0)
+      for(let row=0;row<across.length-1;row++){
+        const depth=across[row+1]-across[row]
+        for(let line=across[row];line<across[row+1];line++){
+          const base=vertical?line:line*w
+          let start=0,cell=0,light=gray[base]>=level
+          for(let end=1;end<length;end++){
+            const right=gray[base+end*stride]
+            if((right>=level)===light)continue
+            const left=start,bright=light,span=end-start
+            start=end;light=!light
+            if(!left||span<step*.14||span>step*1.35)continue
+            const mid=(left+end-1)/2,k=base+Math.floor(mid)*stride
+            if((p[k]&255)<160)continue
+            const pad=Math.round(step*.12)
+            const a=gray[base+(left-1)*stride],b=gray[base+Math.max(0,left-1-pad)*stride]
+            const c=gray[base+Math.min(length-1,end+pad)*stride]
+            const delta=bright?gray[k]-Math.max(Math.min(a,b),Math.min(right,c)):
+              Math.min(Math.max(a,b),Math.max(right,c))-gray[k]
+            if(delta<25)continue
+            while(along[cell+1]<=mid)cell++
+            const j=index(cell,row)
+            const weight=Math.min(1,span/(step*.32))*Math.min(1,delta/54)/depth
+            votes[j]+=(bright?1:-1)*weight
+            if((votes[j]>0)===bright)colors[j]=p[k]
+          }
+        }
+      }
+      for(let y=0;y<across.length-1;y++)for(let x=0;x<along.length-1;x++){
+        const j=index(x,y),sign=Math.sign(votes[j]),v=Math.abs(votes[j])
+        if(v<.25)continue
+        let support=0
+        for(const row of [y-1,y+1]){
+          if(row<0||row>=across.length-1)continue
+          let side=0
+          for(let u=Math.max(0,x-1);u<=Math.min(x+1,along.length-2);u++)
+            side=Math.max(side,sign*votes[index(u,row)]*(x===u?1:.72))
+          support+=Math.min(1,side)
+        }
+        if(support<.48||v+.4*support<.89)continue
+        const score=Math.min(v,1)+support*.48+(level===37 ? .15 : 0)
+        if(score>best[j]&&sign*(luminance(colors[j])-luminance(out[j]))>22){
+          best[j]=score;ink[j]=colors[j]
+        }
+      }
+    }
+  }
+  for(let i=0;i<out.length;i++)if(best[i])out[i]=ink[i]
+  // At a junction the two flanks can disappear. Follow a bright run
+  // through its terminal cell only where source samples continue it.
+  for(const vertical of [false,true]){
+    const across=vertical?xs:ys,along=vertical?ys:xs
+    const stride=vertical?width:1
+    for(let y=2;y<along.length-3;y++)for(let x=1;x<across.length-2;x++){
+      const i=vertical?y*width+x:x*width+y
+      if(luminance(out[i])>58)continue
+      for(const dir of [-stride,stride]){
+        if(luminance(out[i+dir])<80||luminance(out[i+2*dir])<80)continue
+        const flank=vertical?1:width
+        if(luminance(out[i+dir-flank])>55||luminance(out[i+dir+flank])>55)continue
+        let count=0,color=0
+        for(let v=along[y];v<along[y+1];v++){
+          const mid=(across[x]+across[x+1])/2
+          let hit=0
+          for(let u=Math.ceil(mid-(across[x+1]-across[x])*.28);u<mid+(across[x+1]-across[x])*.28;u++){
+            const k=vertical?v*w+u:u*w+v
+            if(gray[k]>80&&(p[k]&255)>160){hit=p[k];break}
+          }
+          if(hit){count++;color=hit}
+        }
+        if(count>(along[y+1]-along[y])*.45)out[i]=color
+      }
+    }
+  }
+}
+
+// Fit compact, isolated discs at several brightness levels. Reject
+// irregular silhouettes, clipped shapes and patches with weak surrounds.
+// A tiny disc needs a single sample. Larger ones can afford a rim and glint.
+function preserveDiscs(p,gray,w,h,xs,ys,out,seen,queue){
+  const width=xs.length-1,height=ys.length-1
+  const sx=w/width,sy=h/height,area=sx*sy
+  if(sx/sy<.85||sx/sy>1.18)return null
+  const cols=new Uint32Array(w),rows=new Uint32Array(h)
+  for(let i=0;i<width;i++)cols.fill(i,xs[i],xs[i+1])
+  for(let i=0;i<height;i++)rows.fill(i,ys[i],ys[i+1])
+  const occupied=new Uint8Array(out.length)
+  for(const threshold of [84,198,-60]){
+    const sign=Math.sign(threshold)
+    seen.fill(0)
+    for(let seed=0;seed<p.length;seed++){
+      if(seen[seed]||sign*gray[seed]<threshold||(p[seed]&255)<160)continue
+      let size=1,l=w,r=0,t=h,b=0,sum=0,peak=seed
+      seen[seed]=1;queue[0]=seed
+      for(let n=0;n<size;n++){
+        const j=queue[n],x=j%w,y=Math.floor(j/w)
+        l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+        sum+=gray[j]
+        if(sign*(gray[j]-gray[peak])>0)peak=j
+        for(let d=0;d<4;d++){
+          const k=d===0?j-w:d===1?j+w:d===2?(x?j-1:-1):(x<w-1?j+1:-1)
+          if(k<0||k>=p.length||seen[k]||sign*gray[k]<threshold||(p[k]&255)<160)continue
+          seen[k]=1;queue[size++]=k
+        }
+      }
+      if(size<Math.max(7,.15*area)||size>area*150)continue
+      const dx=r-l+1,dy=b-t+1,fill=size/(dx*dy)
+
+      const cx=(l+r)/2,cy=(t+b)/2,radius=(dx+dy)/4
+      const sample=(x,y)=>Math.round(cy+y*radius)*w+Math.round(cx+x*radius)
+      if(cx<radius*1.25||cy<radius*1.25||cx+radius*1.25>=w-1||cy+radius*1.25>=h-1)continue
+      // A small dark base with an adjacent glint can express relief
+      // (studs, rivets). Keep both tones if they fit in distinct cells.
+      if(sign<0&&dx/dy>.55&&dx/dy<2.1&&fill>.48&&size<area*3){
+        const j=rows[Math.round(cy)]*width+cols[Math.round(cx)]
+        let lit=0,shine=seed
+        for(let y=Math.max(0,t-Math.ceil(radius));y<t;y++)for(let x=l;x<=r;x++){
+          const k=y*w+x
+          if(gray[k]>185&&(p[k]&255)>160){
+            lit++
+            if(gray[k]>gray[shine])shine=k
+          }
+        }
+        if(lit>=Math.max(4,size*.12)&&j>=width&&luminance(out[j])>70&&!occupied[j]){
+          out[j]=p[peak]
+          if(dy>=sy*.62&&!occupied[j-width]&&luminance(out[j-width])>70)out[j-width]=p[shine]
+        }
+      }
+      const spot=threshold===198&&sum/size>222&&size<area*10
+      const ratio=dx/dy
+      if(spot ? ratio<.65||ratio>1.55||fill<.5 : ratio<.78||ratio>1.28||fill<.61||fill>.93)continue
+      let matches=0,rim=seed,flat=true
+      const background=p[sample(1.22,0)]
+      for(let i=0;i<16;i++){
+        const x=Math.cos(i*Math.PI/8),y=Math.sin(i*Math.PI/8)
+        const inner=sample(.78*x,.78*y),outer=sample(1.22*x,1.22*y)
+        for(let shift=0;shift<=24;shift+=8)
+          if(Math.abs((p[outer]>>>shift&255)-(background>>>shift&255))>16)flat=false
+        if(sign*gray[inner]>=threshold&&sign*(sum/size-gray[outer])>54&&(p[outer]&255)>160)matches++
+        if(i===0||sign*(gray[inner]-gray[rim])>0&&gray[inner]<244)rim=inner
+      }
+      if(matches<(spot?11:14))continue
+      const diameter=2*radius/Math.sqrt(area)
+      const n=diameter<1.46?1:diameter<2.35?2:Math.round(diameter)
+      const x0=n===1?cols[Math.floor(cx)]:Math.round((cx+.5)/sx-n/2)
+      const y0=n===1?rows[Math.floor(cy)]:Math.round((cy+.5)/sy-n/2)
+      if(x0<0||y0<0||x0+n>width||y0+n>height)continue
+      // Erase excess coverage only on verified flat surrounds or compact spots.
+      if((flat||spot)&&diameter<12){
+        for(let q=0;q<size;q++){
+          const k=queue[q],j=rows[Math.floor(k/w)]*width+cols[k%w]
+          if(occupied[j]||sign*luminance(out[j])<threshold)continue
+          if(flat)out[j]=background
+          else{
+            const angle=Math.atan2(Math.floor(k/w)-cy,k%w-cx)
+            const outside=sample(1.23*Math.cos(angle),1.23*Math.sin(angle))
+            if(gray[outside]<threshold&&(p[outside]&255)>160)out[j]=p[outside]
+          }
+        }
+      }
+      const center=sample(0,0),ring=sign*(gray[rim]-gray[center])>45
+      const px=Math.floor((peak%w-l)*n/dx),py=Math.floor((Math.floor(peak/w)-t)*n/dy)
+      for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+        const j=(y0+y)*width+x0+x
+        const u=(2*x+1-n)/n,v=(2*y+1-n)/n,d=Math.hypot(u,v)
+        if(occupied[j])continue
+        if(d>(n===3 ? .92 : 1)){
+          const outside=sample(u*1.17/d,v*1.17/d)
+          if(sign*gray[outside]<threshold&&(p[outside]&255)>160&&sign*luminance(out[j])>=threshold)
+            out[j]=p[outside]
+          continue
+        }
+        let k=sample(u*.87,v*.87)
+        if(spot)k=peak
+        else if(n===1)k=ring?rim:peak
+        else if(ring&&d>1-1.6/n)k=rim
+        if(n>1&&x===px&&y===py&&sign*(gray[peak]-gray[rim])>18)k=peak
+        if((p[k]&255)>160&&sign*gray[k]>=threshold){out[j]=p[k];occupied[j]=1}
+      }
+    }
+  }
+  return occupied
+}
+
 function protectDetails(p,w,h,xs,ys,out){
   const width=xs.length-1,height=ys.length-1
   const gray=Uint8Array.from(p,luminance)
   const scores=new Float32Array(out.length)
   const replacements=new Uint32Array(out.length)
+  // Retain the original dark-ink pass for contours on pale backgrounds.
   function scan(vertical){
     const along=vertical?ys:xs,across=vertical?xs:ys
     const length=along.at(-1),stride=vertical?w:1
@@ -224,12 +418,16 @@ function protectDetails(p,w,h,xs,ys,out){
   scan(true)
   for(let i=0;i<out.length;i++)if(scores[i])out[i]=replacements[i]
 
+  traceLines(p,gray,w,xs,ys,out)
+
   // Isolated bright components enclosed by dark pixels deserve one
   // representative, even when they straddle four output cells.
   let highlight=0
   const seen=new Uint8Array(p.length)
   const area=(w/width)*(h/height)
   const queue=new Int32Array(p.length)
+  const occupied=preserveDiscs(p,gray,w,h,xs,ys,out,seen,queue)
+  seen.fill(0)
   const bright=j=>gray[j]>222&&(p[j]&255)>160
   for(let seed=0;seed<p.length;seed++){
     if(seen[seed]||!bright(seed))continue
@@ -259,7 +457,7 @@ function protectDetails(p,w,h,xs,ys,out){
     if(dark<7)continue
     const col=xs.findIndex(v=>v>cx)-1,row=ys.findIndex(v=>v>cy)-1
     const j=row*width+col
-    if(luminance(out[j])<160)out[j]=p[peak]
+    if(!occupied?.[j]&&luminance(out[j])<160)out[j]=p[peak]
     if(!highlight||gray[peak]>luminance(highlight))highlight=p[peak]
   }
   return highlight
@@ -268,7 +466,10 @@ export function precision(p,w,h,analysis,width,height,colors=0){
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>w||height>h)
     throw Error('Choose a target size within the original image')
   if(!Number.isInteger(colors)||colors<0||colors>256)throw Error('Use 0–256 colors')
-  const xs=boundaries(analysis.x,width),ys=boundaries(analysis.y,height)
+  // Snapping helps near the inferred grid. With large reductions of
+  // irregular art, uniform cells keep small silhouettes from warping.
+  const snap=analysis.strong||width>=analysis.width*.74&&height>=analysis.height*.74
+  const xs=boundaries(analysis.x,width,snap),ys=boundaries(analysis.y,height,snap)
   const out=new Uint32Array(width*height)
   for(let y=0;y<height;y++)for(let x=0;x<width;x++)
     out[y*width+x]=dominant(p,w,xs[x],ys[y],xs[x+1],ys[y+1])
