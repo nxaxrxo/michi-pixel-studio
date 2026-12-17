@@ -135,7 +135,7 @@ function dominant(p,w,left,top,right,bottom){
 }
 // Weighted farthest-point palette selection gives small high-contrast
 // details a chance to survive while collapsing near-identical shades.
-function reduceColors(pixels,cap){
+function reduceColors(pixels,cap,highlight){
   const bins=new Map()
   for(const color of pixels){
     if(!(color&255))continue
@@ -148,7 +148,7 @@ function reduceColors(pixels,cap){
   if(!colors.length)return
   let chosen=colors.reduce((a,b)=>a.count>b.count?a:b)
   for(let i=0;i<cap;i++){
-    const c=chosen.color
+    const c=i===1&&highlight&&cap>=8?highlight:chosen.color
     let top=0
     for(const bin of colors){
       const r=(c>>>24)-(bin.color>>>24),g=(c>>>16&255)-(bin.color>>>16&255),b=(c>>>8&255)-(bin.color>>>8&255)
@@ -164,6 +164,106 @@ function reduceColors(pixels,cap){
     if(c&255)pixels[i]=(bins.get(c&0xf8f8f800).match&0xffffff00)|(c&255)
   }
 }
+// Find narrow contrasting strokes along both axes. Multiple parallel
+// scanlines must agree before moving an edge into a neighboring cell.
+function luminance(c){
+  if((c&255)<128)return 255
+  return ((c>>>24)*54+(c>>>16&255)*183+(c>>>8&255)*19)>>8
+}
+function protectDetails(p,w,h,xs,ys,out){
+  const width=xs.length-1,height=ys.length-1
+  const gray=Uint8Array.from(p,luminance)
+  const scores=new Float32Array(out.length)
+  const replacements=new Uint32Array(out.length)
+  function scan(vertical){
+    const along=vertical?ys:xs,across=vertical?xs:ys
+    const length=along.at(-1),stride=vertical?w:1
+    const step=length/(along.length-1)
+    const cellIndex=(cell,row)=>vertical?cell*width+row:row*width+cell
+    const votes=new Float32Array(along.length)
+    const colors=new Uint32Array(along.length)
+    for(let row=0;row<across.length-1;row++){
+      votes.fill(0)
+      for(let line=across[row];line<across[row+1];line++){
+        const start=vertical?line:line*w
+        let cell=0
+        for(let x=1;x<length-1;x++){
+          const index=start+x*stride
+          if(gray[index]>100||gray[index-stride]<120)continue
+          let end=x+1
+          while(end<length&&gray[start+end*stride]<120)end++
+          const center=(x+end-1)/2
+          const color=p[start+Math.floor(center)*stride]
+          const span=end-x
+          x=end-1
+          if(end===length||span<step*.19||span>step*1.65||luminance(color)>90)continue
+          while(along[cell+1]<=center)cell++
+          const j=cellIndex(cell,row)
+          if(luminance(out[j])<105)continue
+          // Don't double a stroke already represented on the same scanline.
+          const neighbor=center<(along[cell]+along[cell+1])/2?cell-1:cell+1
+          if(neighbor>=0&&neighbor<along.length-1&&luminance(out[cellIndex(neighbor,row)])<105)continue
+          votes[cell]+=Math.min(1,span/(step*.45))
+          colors[cell]=color
+        }
+      }
+      for(let cell=0;cell<along.length-1;cell++){
+        const j=cellIndex(cell,row)
+        const support=votes[cell]/(across[row+1]-across[row])
+        const alongRow=vertical?1:width
+        const adjacent=(row>0&&luminance(out[j-alongRow])<106)||
+          (row<across.length-2&&luminance(out[j+alongRow])<106)
+        if(support>(adjacent ? .37 : .64)&&support>scores[j]){
+          scores[j]=support
+          replacements[j]=colors[cell]
+        }
+      }
+    }
+  }
+  scan(false)
+  scan(true)
+  for(let i=0;i<out.length;i++)if(scores[i])out[i]=replacements[i]
+
+  // Isolated bright components enclosed by dark pixels deserve one
+  // representative, even when they straddle four output cells.
+  let highlight=0
+  const seen=new Uint8Array(p.length)
+  const area=(w/width)*(h/height)
+  const queue=new Int32Array(p.length)
+  const bright=j=>gray[j]>222&&(p[j]&255)>160
+  for(let seed=0;seed<p.length;seed++){
+    if(seen[seed]||!bright(seed))continue
+    let size=1,xSum=0,ySum=0,peak=seed
+    seen[seed]=1
+    queue[0]=seed
+    for(let n=0;n<size;n++){
+      const index=queue[n],x=index%w,y=Math.floor(index/w)
+      xSum+=x;ySum+=y
+      if(gray[index]>gray[peak])peak=index
+      for(const next of [x?index-1:-1,x<w-1?index+1:-1,index-w,index+w]){
+        if(next>=0&&next<p.length&&!seen[next]&&bright(next)){
+          seen[next]=1
+          queue[size++]=next
+        }
+      }
+    }
+    if(size<Math.max(4,area*.075)||size>area*1.8)continue
+    const cx=xSum/size,cy=ySum/size
+    const radius=Math.sqrt(size)*.82+1
+    let dark=0
+    for(let k=0;k<12;k++){
+      const x=Math.round(cx+radius*Math.cos(k*Math.PI/6))
+      const y=Math.round(cy+radius*Math.sin(k*Math.PI/6))
+      if(x>=0&&x<w&&y>=0&&y<h&&gray[y*w+x]<120)dark++
+    }
+    if(dark<7)continue
+    const col=xs.findIndex(v=>v>cx)-1,row=ys.findIndex(v=>v>cy)-1
+    const j=row*width+col
+    if(luminance(out[j])<160)out[j]=p[peak]
+    if(!highlight||gray[peak]>luminance(highlight))highlight=p[peak]
+  }
+  return highlight
+}
 export function precision(p,w,h,analysis,width,height,colors=0){
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>w||height>h)
     throw Error('Choose a target size within the original image')
@@ -172,7 +272,12 @@ export function precision(p,w,h,analysis,width,height,colors=0){
   const out=new Uint32Array(width*height)
   for(let y=0;y<height;y++)for(let x=0;x<width;x++)
     out[y*width+x]=dominant(p,w,xs[x],ys[y],xs[x+1],ys[y+1])
-  if(colors)reduceColors(out,colors)
+  const downsampling=width<analysis.width*.95||height<analysis.height*.95
+  let highlight
+  if((!analysis.strong||downsampling)&&w/width>=2&&h/height>=2){
+    highlight=protectDetails(p,w,h,xs,ys,out)
+  }
+  if(colors)reduceColors(out,colors,highlight)
   return {width,height,out}
 }
 let source,analysis
