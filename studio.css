@@ -1,4 +1,6 @@
 *{box-sizing:border-box}
+html{height:100%;overflow:hidden;overscroll-behavior:none}
+aside,.timeline,#frames,dialog,#guide article,main nav{overscroll-behavior:contain}
 :root{color-scheme:dark;--bg:#29243e;--stage:#1e1b30;--panel:#35304d;--raised:#433b60;--text:#f7f2ff;--muted:#c1b9da;--accent:#d2b7ff;--active:#564475;--check:#514b62;--check2:#5a536d;--edge:#ffffff15}
 :root[data-theme=light]{color-scheme:light;--bg:#f7f4ff;--stage:#e9e5f6;--panel:#fffcff;--raised:#efeafb;--text:#382e54;--muted:#665d81;--accent:#7244b3;--active:#dfceff;--check:#fff;--check2:#eeeaf6;--edge:#5a397a20}
 body{margin:0;height:100vh;height:100dvh;overflow:hidden;overscroll-behavior:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--text);font:0.875rem 'Segoe UI',system-ui,sans-serif;user-select:none}
