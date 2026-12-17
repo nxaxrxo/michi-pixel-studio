@@ -1,16 +1,19 @@
 export const lessons = [
   ['Draw and navigate', [
     ['Desktop','Left drag draws. Hold the middle mouse button and drag anywhere on the canvas to pan. Right-click a visible pixel to pick its color. Both shortcuts keep your current tool selected. Scroll to zoom around the pointer.'],
-    ['iPad','Draw with Apple Pencil. Drag with one finger to pan or pinch with two to zoom. The eyedropper works with Pencil. Open the sidebar for the palette and optional pressure.'],
-    ['Draw','Use Pencil (B), Eraser (E), Fill (G), Eyedropper (I), or straight Line (L). The sidebar sets ink and size. Pan (H) is also available as a tool.']
+    ['iPad','Draw with Apple Pencil. One finger pans by default. In Settings set One finger to Draw to use your finger for tools. Pinch with two fingers to zoom. The eyedropper works with Pencil. Open the sidebar for the palette and optional pressure.'],
+    ['Draw','Use Pencil (B), Eraser (E), Fill (G), Eyedropper (I), or straight Line (L). Rectangle (R) and Ellipse (O) have outline and filled modes. Use the diamond to toggle fill and the circle for a round brush. The three stair steps switch on a 1 px pencil that removes extra pixels at corners. The sidebar sets ink and size. Pan (H) is also available as a tool.']
   ]],
   ['Layers and selections', [
     ['Layers','Use the plus to add a layer. The eye controls visibility. Arrows reorder layers. Protect a layer with the lock, or adjust its opacity.'],
-    ['Select and move','Drag a box with Select (M). Choose Move (V) and drag to move those pixels. Escape or choosing Select again clears the selection. Cut selection to layer separates a part in the same position.'],
+    ['Make a selection','Choose Select (M), then choose the box, oval, freehand lasso or polygon at the top. Drag to draw a lasso. For a polygon tap corners, then the checkmark or the first corner. Q opens the freehand lasso. The wand (W) selects connected pixels in one color. The drop selects that color everywhere.'],
+    ['Combine and refine','Tap plus, minus or overlapping squares to add, subtract or intersect. Tap the active mode again to replace. Shift adds and Alt subtracts while dragging. Use the sliders icon for color tolerance, sampling visible layers, global fill, inversion, growth, shrinking or a one-pixel border.'],
+    ['Edit pixels','Paint or fill inside a selection. Move (V) drags it. Arrow keys nudge one pixel. Use the diagonal arrows to resize from the top left in whole pixels. Use the sliders for flips, clockwise rotation, copy, cut, paste in place or a new layer. Movement and rotation clip to the canvas. The X or Escape deselects. Delete clears selected pixels.'],
+    ['Shortcuts','Use Ctrl or Command with A to select all, D to deselect, I to invert, C to copy, X to cut and V to paste. The studio clipboard keeps pixel positions between equal-sized frames and layers until you reload.'],
     ['History','Use Ctrl or Command + Z to undo and Ctrl or Command + Shift + Z to redo. Use the curved arrows on touch.']
   ]],
   ['Animation and rigging', [
-    ['Frames','The plus adds a blank frame. Duplicate gives you independent cels. The chain shares existing cels. Timing changes frame duration, unlinks a cel, or deletes the frame. The onion shows the previous frame.'],
+    ['Frames','The plus adds a blank frame. Duplicate gives you independent cels. The chain shares existing cels. The trash icon deletes the active frame. Shift + Delete also works. Undo restores the frame and its keys. One frame must remain. The arrows move the frame earlier or later with its duration and keys. Comma and period step between frames. Timing changes duration or unlinks a cel. The onion shows the previous frame.'],
     ['Set pivots','Separate character parts onto layers. Open the rig menu and set the Parent. Use the pivot mode to position that layer’s joint with the mouse or Pencil.'],
     ['Pose','In pose mode, drag with the mouse or Pencil around the crosshair to rotate the selected part. The rotation is keyed on the current frame. Select another frame and key another pose. Play to preview. A parent rotates its attached children.'],
     ['Bake and export','Bake an editable copy to keep your rig and obtain separate raster cels. Export a transparent PNG of the current frame or a horizontal sprite sheet. PNG export keeps the palette order when all visible colors match your swatches and their opacity levels fit in 256 entries. Otherwise the file uses full color.']

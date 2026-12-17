@@ -160,3 +160,16 @@ button[hidden]{display:none!important}
 
 #fields input[type=range]{max-width:45%}
 #fields label:has(input[type=range]) span{min-width:3rem;text-align:right}
+
+#options:not([hidden]){display:flex;position:absolute;top:.75rem;left:4.5rem;max-width:calc(100% - 12rem);overflow:auto;gap:.15rem;align-items:center;padding:.3rem;border-radius:1rem;background:var(--panel);touch-action:pan-x;overscroll-behavior:contain}
+#options button{flex:none}
+#options button:nth-child(7){margin-left:.4rem}
+#deleteFrame:not(:disabled){color:color-mix(in srgb,var(--text) 25%,#ef7296)}
+#frames{min-width:4rem}
+#frames button[aria-pressed=true]{background:var(--active);color:var(--accent)}
+@media(max-width:680px){
+  #options:not([hidden]){left:.4rem;max-width:calc(100% - 8rem)}
+  #tools{max-height:calc(100% - 9rem)}
+  .timeline{display:grid;grid-template-columns:repeat(8,1fr);justify-items:center;gap:.125rem}
+  #frames{grid-row:1;grid-column:1/-1;width:100%}
+}

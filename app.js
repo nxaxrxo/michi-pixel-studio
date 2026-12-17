@@ -1,4 +1,5 @@
-import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,fill,line,angle,rgba,hex,id,limit,separate,remap,rigPoint,presets,parsePalette,indexedPNG} from './model.js'
+import {scalePixels,cleanDab,mask,combine,shape,polygon,region,resizeMask,transformPixels,deleteFrame} from './editing.js'
+import {project,encode,decode,layer,frame,cel,duplicate,pose,bake,fork,prune,line,angle,rgba,hex,id,limit,separate,remap,rigPoint,presets,parsePalette,indexedPNG} from './model.js'
 import {openTutorial} from './tutorial.js'
 import {connectUpdates} from './updates.js'
 import {connect, stashInterrupted, interrupted, clearInterrupted} from './storage.js'
@@ -38,9 +39,9 @@ async function persist(){
   }catch(e){status(e.message+' · Unsaved, save a copy',true)}
   finally{busy=false;pendingWrite=null}
 }
-function snapshot(){return {doc,i,t}}
-function stop(){clearTimeout(timer);timer=null;pressed($('play'),false)}
-function change(next,ni=i,nt=t,remember=true){
+function snapshot(){return {doc,i,t,selection}}
+function stop(){clearTimeout(timer);timer=null;pressed($('play'),false);frameControls()}
+function change(next,ni=i,nt=t,remember=true,nextMask=selection){
   prune(next)
   stop()
   if(remember){undo.push(snapshot());redo=[]}
@@ -48,23 +49,26 @@ function change(next,ni=i,nt=t,remember=true){
   const seen=new Set()
   for(let j=undo.length-1;j>=0;j--){
     for(const p of Object.values(undo[j].doc.pixels))if(!seen.has(p)){seen.add(p);size+=p.byteLength}
+    const bits=undo[j].selection?.bits
+    if(bits&&!seen.has(bits)){seen.add(bits);size+=bits.byteLength}
     if(size>64*1024*1024||undo.length-j>64){undo.splice(0,j+1);break}
   }
   const resize=doc.w!==next.w||doc.h!==next.h
   doc=next;i=ni;t=nt;dirty++;editId=id()
-  if(resize){selection=null;fit()}
+  selection=nextMask;poly=[]
+  if(resize)fit()
   persist();refresh()
 }
 function edit(fn,ni=i,nt=t){
-  if(drag)return
+  if(drag||rigDrag)return
   try{const d=fork(doc);fn(d,d.layers[i],d.frames[t]);change(d,ni,nt)}catch(e){error(e)}
 }
 function history(forward){
-  if(drag)return
+  if(drag||rigDrag)return
   const state=(forward?redo:undo).pop()
   if(!state)return
   ;(forward?undo:redo).push(snapshot())
-  change(state.doc,state.i,state.t,false)
+  change(state.doc,state.i,state.t,false,state.selection)
 }
 function pixels(c,p){
   const g=ctx(c),im=g.createImageData(c.width,c.height)
@@ -105,9 +109,35 @@ function drawOverlay(){
   }
   if(rigMode)drawRig(g,rigDrag?.preview??doc)
   if(selection){
-    const rect=selection.map(n=>n*scale)
-    g.lineWidth=2;g.strokeStyle='white';g.strokeRect(...rect)
-    g.setLineDash([4,4]);g.strokeStyle='#503870';g.strokeRect(...rect)
+    const {bits,box:[left,top,w,h]}=selection
+    const width=doc.w
+    g.fillStyle='rgba(185,142,255,.23)'
+    g.beginPath()
+    for(let y=top;y<top+h;y++){
+      let run=-1
+      for(let x=left;x<left+w;x++){
+        const j=y*width+x
+        if(!bits[j])continue
+        if(run<0)run=x
+        const a=x*scale,b=y*scale
+        if(!bits[j-width]){g.moveTo(a,b);g.lineTo(a+scale,b)}
+        if(!bits[j+width]){g.moveTo(a,b+scale);g.lineTo(a+scale,b+scale)}
+        if(x===left||!bits[j-1]){g.moveTo(a,b);g.lineTo(a,b+scale)}
+        if(x===left+w-1||!bits[j+1]){
+          g.moveTo(a+scale,b);g.lineTo(a+scale,b+scale)
+          g.fillRect(run*scale,b,(x-run+1)*scale,scale);run=-1
+        }
+      }
+    }
+    g.lineWidth=2;g.strokeStyle='#35264f';g.stroke()
+    g.lineWidth=1;g.strokeStyle='white';g.stroke()
+  }
+  if(poly.length){
+    g.beginPath()
+    for(const [x,y] of poly)g.lineTo((x+.5)*scale,(y+.5)*scale)
+    g.lineWidth=2;g.strokeStyle='#eda9ff';g.stroke()
+    g.fillStyle='#ffcbeb'
+    for(const [x,y] of poly)g.fillRect((x+.5)*scale-3,(y+.5)*scale-3,6,6)
   }
 }
 function view(){
@@ -121,7 +151,7 @@ function view(){
 function fit(){
   const w=stage.clientWidth,h=stage.clientHeight
   const uiScale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
-  const available=Math.min((w-105*uiScale)/doc.w,(h-100*uiScale)/doc.h,64)
+  const available=Math.min((w-105*uiScale)/doc.w,(h-148*uiScale)/doc.h,64)
   scale=available>=1?Math.floor(available):Math.max(1/32,2**Math.floor(Math.log2(Math.max(.01,available))))
   x=(w-doc.w*scale)/2+18;y=(h-doc.h*scale)/2;view()
 }
@@ -175,6 +205,8 @@ function refresh(){
   })
   $('frames').children[t].scrollIntoView({block:'nearest',inline:'nearest'})
   $('part').disabled=!selection
+  frameControls()
+  toolOptions()
 }
 function modal(title,fields,accept,ok='Apply'){
   stop()
@@ -208,6 +240,7 @@ const icons={
   Fill:'M4 3l11 11M11 5l8 8-8 8-8-8zM4 13h14M21 16q-3 5 0 5t0-5',
   Pick:'M14 5l5 5M15 7l4-4 2 2-4 4M14 7 4 17v3h3L17 10',
   Line:'M4 20 20 4M3 19h2v2H3zM19 3h2v2h-2z',
+  Rectangle:'M3 5h18v14H3z',Ellipse:'M21 12a9 7 0 1 1-18 0 9 7 0 1 1 18 0',
   Select:'M4 8V4h4m4 0h2m3 0h3v4m0 4v2m0 3v3h-4m-4 0h-2m-3 0H4v-4m0-4v-2',
   Move:'M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4',
   Pan:'M6 11V6a1.5 1.5 0 013 0v5-8a1.5 1.5 0 013 0v8-7a1.5 1.5 0 013 0v7-4a1.5 1.5 0 013 0v9q-1 6-7 6-3 0-5-3l-4-6q0-3 4 0z',
@@ -216,6 +249,9 @@ const icons={
   play:'M6 4v16l14-8z'
 }
 const actionIcons = {
+  deleteFrame:['Delete frame','M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
+  earlier:['Move frame earlier','M5 5v14m14-7H9m5-5-5 5 5 5'],
+  later:['Move frame later','M19 5v14M5 12h10m-5-5 5 5-5 5'],
   convert:["Precision pixel converter","M3 4h7v7H3zM14 4h3v3h-3zM3 15h4v4H3zM12 16h9m-4-4 4 4-4 4"],
   "apply-update":["Apply app update","M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"],
   "models-button":["3D to pixels","M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"],
@@ -340,11 +376,132 @@ function icon(b,k,title=k){
   b.title=title;b.classList.add('icon');b.setAttribute('aria-label',title)
   b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>'
 }
+let method='Box',operation='Replace',tolerance=0,allLayers=false,globalFill=false
+let solid=false,round=false,clean=false,poly=[],clipboard=null
+const choices={
+  Box:'M4 4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6m0-4V4',
+  Oval:'M10 5C6 5 3 8 3 11m0 3c1 3 4 5 7 5m4 0c4 0 7-3 7-6m0-3c-1-3-4-5-7-5',
+  Lasso:'M8 16C-1 14 2 4 13 4c11 0 11 13-1 13M8 16c-4 0-3 5 1 4 4-2 2-6-1-4m3 2 4 3',
+  Polygon:'M4 8l9-5 8 8-5 10-12-4zM4 8h1m8-5h1m2 18h1',
+  Wand:'M3 19 14 8l3 3L6 22zM11 11l3 3M5 4v4M3 6h4m12-4v4m-2-2h4m-1 11v4m-2-2h4',
+  Color:'M12 2C10 6 5 11 5 15a7 7 0 1014 0C19 11 14 6 12 2M8 15q0 3 3 3',
+  Add:'M5 12h14M12 5v14',Subtract:'M5 12h14',
+  Intersect:'M3 4h12v12H3zM9 9h12v12H9zM9 14l5-5m-2 7 3-3',
+  Finish:'M4 12l5 5L20 6',Clear:'M6 6l12 12M6 18 18 6',
+  Resize:'M4 10V4h6M4 4l6 6m10 4v6h-6m6 0-6-6M4 14v6h6m4-16h6v6',
+  Options:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
+  Solid:'M3 13 12 4l9 9-9 9zM7 9l8 8m-5-11 8 8M5 12l7 7',
+  Clean:'M3 16h5v5H3zM10 10h5v5h-5zM16 3h5v5h-5z',
+  Round:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0'
+}
+function toolOptions(){
+  const bar=$('options'),scroll=bar.scrollLeft
+  bar.replaceChildren()
+  bar.hidden=!!rigMode
+  function add(name,label,active,fn){
+    icons[name]=choices[name]
+    const b=button(bar,'',()=>{if(!drag&&!rigDrag){fn();toolOptions()}},label)
+    icon(b,name,label)
+    if(active!=null)pressed(b,active)
+  }
+  if(tool==='Select'){
+    for(const [name,label] of Object.entries({Box:'Rectangle selection',Oval:'Ellipse selection',Lasso:'Freehand lasso',Polygon:'Polygon lasso',Wand:'Magic wand',Color:'Select matching color'}))
+      add(name,label,method===name,()=>{poly=[];method=name;drawOverlay()})
+    if(method==='Polygon')add('Finish','Finish polygon',null,finishPolygon)
+    for(const name of ['Add','Subtract','Intersect'])
+      add(name,name+' selection',operation===name,()=>operation=operation===name?'Replace':name)
+  }
+  if(['Rectangle','Ellipse'].includes(tool))add('Solid','Filled shape',solid,()=>solid=!solid)
+  if(['Pencil','Line','Eraser','Ellipse','Rectangle'].includes(tool))
+    add('Round','Round brush',round,()=>round=!round)
+  if(tool==='Pencil')add('Clean','Pixel-perfect corners (1 px)',clean,()=>{
+    clean=!clean
+    if(clean){$('size').value=1;$('size').oninput()}
+  })
+  if(selection)add('Resize','Resize selection',null,()=>{
+    const [,,Width,Height]=selection.box
+    modal('Resize selection',{Width,Height},v=>{
+      if(!writable())throw Error('Choose an unlocked, visible, unposed layer')
+      const d=fork(doc),p=cel(d,i,t)
+      const next=scalePixels(p,p.slice(),doc.w,selection,v.Width,v.Height)
+      change(d,i,t,true,next)
+    })
+  })
+  if(tool==='Select'||selection||clipboard||tool==='Fill')add('Options','Selection and fill options',null,optionsMenu)
+  if(selection||tool==='Select')add('Clear','Deselect',null,deselect)
+  bar.hidden=!!rigMode||!bar.children.length
+  bar.scrollLeft=scroll
+}
+function deselect(){
+  selection=null;poly=[];operation='Replace';refresh()
+}
+function finishPolygon(){
+  if(poly.length<3)return status('Place at least three points',true)
+  selection=combine(selection,polygon(doc.w,doc.h,poly),doc.w,operation)
+  poly=[];refresh()
+}
+function sampleLayer(){
+  return allLayers?words(art):doc.pixels[doc.frames[t].cels[doc.layers[i].id]]??new Uint32Array(doc.w*doc.h)
+}
+function writable(){
+  const l=doc.layers[i]
+  return !l.locked&&l.visible&&!l.parent&&!Object.keys(l.keys).length
+}
+function selectionAction(action){
+  if(action==='Adjust settings')return
+  const {w,h}=doc
+  if(action==='Select all'||action==='Select opaque pixels'||action==='Invert'){
+    const bits=new Uint8Array(w*h)
+    if(action==='Select all')bits.fill(1)
+    else if(action==='Select opaque pixels'){
+      const p=sampleLayer()
+      for(let j=0;j<bits.length;j++)bits[j]=(p[j]&255)>0
+    }else for(let j=0;j<bits.length;j++)bits[j]=!selection?.bits[j]
+    selection=mask(bits,w);refresh();return
+  }
+  if(!selection&&action!=='Paste in place')throw Error('Select pixels first')
+  if(['Grow','Shrink','Border'].includes(action)){
+    selection=resizeMask(selection,w,action);refresh();return
+  }
+  if(action==='Cut to layer'||action==='Copy to layer'){
+    const d=fork(doc)
+    separate(d,i,t,selection.box,selection.bits,action==='Copy to layer')
+    change(d,i+1);return
+  }
+  if(!writable())throw Error('Choose a visible, unlocked, unposed layer')
+  const d=fork(doc),p=cel(d,i,t)
+  if(action==='Copy'||action==='Cut'){
+    clipboard={w,h,selection,p:p.slice()}
+    if(action==='Copy'){toolOptions();status('Copied selection');return}
+  }
+  let next=selection
+  if(action==='Paste in place'){
+    if(!clipboard||clipboard.w!==w||clipboard.h!==h)throw Error('Copy pixels from a canvas of this size first')
+    next=clipboard.selection
+    for(let j=0;j<p.length;j++)if(next.bits[j]&&(clipboard.p[j]&255))p[j]=clipboard.p[j]
+  }else if(action==='Cut'||action==='Delete pixels'){
+    for(let j=0;j<p.length;j++)if(selection.bits[j])p[j]=0
+  }else next=transformPixels(p,p.slice(),w,selection,0,0,action)
+  change(d,i,t,true,next)
+  if(action==='Paste in place')choose('Move')
+}
+function optionsMenu(){
+  const actions=['Adjust settings','Select all','Select opaque pixels','Invert']
+  if(selection)actions.push('Grow','Shrink','Border','Flip horizontally','Flip vertically','Rotate clockwise','Copy','Cut','Delete pixels','Copy to layer','Cut to layer')
+  if(clipboard)actions.push('Paste in place')
+  const fields=modal('Selection & fill',{Action:actions,'Color tolerance':tolerance,Sample:['Active layer','Visible layers'],Fill:['Connected pixels','All matching pixels']},v=>{
+    if(!Number.isInteger(v['Color tolerance'])||v['Color tolerance']<0||v['Color tolerance']>255)throw Error('Use a tolerance from 0 to 255')
+    tolerance=v['Color tolerance'];allLayers=v.Sample==='Visible layers';globalFill=v.Fill==='All matching pixels'
+    selectionAction(v.Action)
+  })
+  fields.Sample.selectedIndex=+allLayers;fields.Fill.selectedIndex=+globalFill
+}
 function choose(k){
   if(drag||rigDrag)return
   if(rigMode)setRigMode(null)
-  if(k==='Select'&&tool===k){selection=null;refresh()}
-  tool=k
+  if(k!==tool&&poly.length){poly=[];drawOverlay()}
+  if(tool!==k)$('options').scrollLeft=0
+  tool=k;toolOptions()
   for(const b of $('tools').children)pressed(b,b.title===k)
   stage.style.cursor=k==='Pan'?'grab':'crosshair'
 }
@@ -353,11 +510,12 @@ else if(!actionIcons[k])icon(button($('tools'),'',()=>choose(k)),k)
 choose(tool)
 const root = document.documentElement
 const systemTheme = matchMedia('(prefers-color-scheme: dark)')
-let preferences = {Theme:'Dark', 'Interface size':'100%'}
+let preferences = {'One finger':'Pan',Theme:'Dark', 'Interface size':'100%'}
 try {
   const priorTheme = localStorage.getItem('theme')
   if (priorTheme === 'light') preferences.Theme = 'Light'
   const savedPreferences = JSON.parse(localStorage.getItem('michi-appearance'))
+  if(savedPreferences?.['One finger']==='Draw')preferences['One finger']='Draw'
   if (['System','Light','Dark'].includes(savedPreferences?.Theme)) preferences.Theme = savedPreferences.Theme
   if (['80%','90%','100%','110%','125%','150%'].includes(savedPreferences?.['Interface size'])) {
     preferences['Interface size'] = savedPreferences['Interface size']
@@ -401,6 +559,7 @@ $('models-button').onclick = async () => {
 $('tutorial').onclick = () => { stop(); openTutorial($('guide'), icon) }
 $('settings').onclick = () => {
   const fields = modal('Settings', {
+    'One finger':['Pan','Draw'],
     Theme: ['System','Light','Dark'],
     'Interface size': ['80%','90%','100%','110%','125%','150%']
   }, values => {
@@ -412,7 +571,10 @@ $('settings').onclick = () => {
 }
 $('panels').onclick=()=>document.body.classList.toggle(innerWidth<=850?'show':'focus')
 $('ink').oninput=e=>ink(e.target.value)
-$('size').oninput=e=>$('width').textContent=e.target.value+' px'
+$('size').oninput=()=>{
+  $('width').textContent=$('size').value+' px'
+  if(+$('size').value!==1&&clean){clean=false;toolOptions()}
+}
 $('undo').onclick=()=>history(false)
 $('redo').onclick=()=>history(true)
 $('grid').onclick=()=>{grid=!grid;pressed($('grid'),grid);drawOverlay()}
@@ -431,6 +593,18 @@ $('rename').onclick=()=>modal('Layer',{Name:doc.layers[i].name},v=>edit((d,l)=>l
 for(const [name,by] of [['up',1],['down',-1]])$(name).onclick=()=>{
   if(doc.layers[i+by])edit((d,l)=>{d.layers.splice(i,1);d.layers.splice(i+by,0,l)},i+by)
 }
+function frameControls(){
+  $('deleteFrame').disabled=!!timer||doc.frames.length===1
+  $('earlier').disabled=!!timer||t===0
+  $('later').disabled=!!timer||t===doc.frames.length-1
+}
+function reorder(by){
+  const to=t+by
+  if(doc.frames[to])edit(d=>d.frames.splice(to,0,...d.frames.splice(t,1)),i,to)
+}
+$('earlier').onclick=()=>reorder(-1)
+$('later').onclick=()=>reorder(1)
+$('deleteFrame').onclick=()=>edit(d=>deleteFrame(d,t),i,Math.min(t,doc.frames.length-2))
 $('append').onclick=()=>edit(d=>d.frames.splice(t+1,0,frame()),i,t+1)
 $('copy').onclick=()=>edit(d=>duplicate(d,t),i,t+1)
 $('link').onclick=()=>edit(d=>duplicate(d,t,true),i,t+1)
@@ -438,11 +612,11 @@ $('frame').onclick=()=>modal('Frame '+(t+1),{Milliseconds:doc.frames[t].ms,Actio
   const del=v.Action==='Delete frame'
   if(del&&doc.frames.length===1)throw Error('Keep at least one frame')
   edit((d,l,f)=>{
-    if(del){d.frames.splice(t,1);for(const a of d.layers)delete a.keys[f.id]}
+    if(del)deleteFrame(d,t)
     else if(v.Action==='Unlink cel'){
       if(f.cels[l.id]){const k=id();d.pixels[k]=d.pixels[f.cels[l.id]];f.cels[l.id]=k}
     }else f.ms=v.Milliseconds
-  },i,del?Math.max(0,t-1):t)
+  },i,del?Math.min(t,doc.frames.length-2):t)
 })
 $('play').onclick=()=>{
   if(timer){stop();refresh();return}
@@ -454,7 +628,7 @@ $('play').onclick=()=>{
       pressed($('frames').children[t],true);tick()
     },doc.frames[t].ms)
   }
-  tick()
+  tick();frameControls()
 }
 $('rig').onclick=()=>{
   const l=doc.layers[i],parents=['None',...doc.layers.map((a,j)=>(j+1)+' · '+a.name)]
@@ -476,7 +650,7 @@ $('rig').onclick=()=>{
   fields.Parent.selectedIndex=doc.layers.findIndex(a=>a.id===l.parent)+1
 }
 function setRigMode(mode) {
-  rigMode=mode
+  rigMode=mode;poly=[];toolOptions()
   const hud=$('rig-hud')
   hud.hidden=!mode
   hud.firstElementChild.textContent=mode==='pivot'?'Drag to place the pivot':'Drag around the joint to rotate'
@@ -564,31 +738,46 @@ function paint(e){
   const {w,h}=doc
   const a=clamp(u,w),b=clamp(v,h)
   if(tool==='Select'){
-    selection=[Math.min(start[0],a),Math.min(start[1],b),Math.abs(start[0]-a)+1,Math.abs(start[1]-b)+1]
+    if(method==='Polygon')return
+    let bits
+    if(method==='Wand'||method==='Color'){
+      bits=region(sampleLayer(),w,b*w+a,method==='Wand',tolerance)
+    }else if(method==='Lasso'){
+      if(a!==prev[0]||b!==prev[1])drag.points.push([a,b])
+      drag.prev=[a,b]
+      bits=polygon(w,h,drag.points)
+    }else bits=shape(w,h,start,[a,b],method==='Oval')
+    selection=combine(drag.selection,bits,w,drag.operation)
     drawOverlay();return
   }
-  const [left,top,width,height]=selection??[0,0,w,h]
   if(tool==='Move'){
-    p.set(source)
-    for(let j=top;j<top+height;j++)p.fill(0,j*w+left,j*w+left+width)
-    for(let j=top;j<top+height;j++)for(let k=left;k<left+width;k++){
-      const tx=k+u-start[0],ty=j+v-start[1]
-      if(tx>=0&&tx<w&&ty>=0&&ty<h&&source[j*w+k]&255)p[ty*w+tx]=source[j*w+k]
-    }
-    drag.delta=[u-start[0],v-start[1]]
+    selection=transformPixels(p,source,w,drag.selection,u-start[0],v-start[1])
+    drawOverlay()
   }else if(tool==='Fill'){
-    if(selection)throw Error('Clear selection with Escape or tap Select again before filling')
-    fill(p,w,b*w+a,color)
+    const bits=region(allLayers?words(art):p,w,b*w+a,!globalFill,tolerance,selection)
+    for(let j=0;j<bits.length;j++)if(bits[j])p[j]=color
   }else{
-    if(tool==='Line')p.set(source)
+    if(source)p.set(source)
     let size=Number($('size').value)
     if($('pressure').checked&&e.pointerType==='pen'&&e.pressure)size=Math.max(1,Math.round(size*e.pressure))
-    line(...(tool==='Line'?start:prev),a,b,(cx,cy)=>{
+    function dab(cx,cy){
       for(let j=0;j<size;j++)for(let k=0;k<size;k++){
+        if(round&&(2*k+1-size)**2+(2*j+1-size)**2>size*size)continue
         const xx=cx+k-Math.floor(size/2),yy=cy+j-Math.floor(size/2)
-        if(xx>=left&&xx<left+width&&yy>=top&&yy<top+height)p[yy*w+xx]=color
+        const n=yy*w+xx
+        if(xx>=0&&xx<w&&yy>=0&&yy<h&&(!selection||selection.bits[n])){
+          if(tool==='Pencil'&&clean&&size===1)cleanDab(drag.trail,p,w,xx,yy,color)
+          else p[n]=color
+        }
       }
-    })
+    }
+    if(tool==='Rectangle'||tool==='Ellipse'){
+      const bits=shape(w,h,start,[a,b],tool==='Ellipse',solid)
+      for(let j=0;j<bits.length;j++)if(bits[j]){
+        if(!solid)dab(j%w,Math.floor(j/w))
+        else if(!selection||selection.bits[j])p[j]=color
+      }
+    }else line(...(tool==='Line'?start:prev),a,b,dab)
   }
   drag.prev=[a,b]
 }
@@ -596,9 +785,11 @@ function end(commit){
   if(!drag)return
   const s=drag;drag=null
   if(!commit)selection=s.selection
-  if(commit&&s.delta)selection=null
-  if(commit&&s.d)change(s.d)
-  else {drawOverlay();scene()}
+  if(commit&&s.d){
+    const next=selection
+    selection=s.selection
+    change(s.d,i,t,true,next)
+  }else {drawOverlay();scene();toolOptions()}
   $('part').disabled=!selection
 }
 function pickVisibleColor(a,b) {
@@ -619,7 +810,13 @@ function releaseMousePan() {
   if(stage.hasPointerCapture(id))stage.releasePointerCapture(id)
 }
 stage.onpointerdown=e=>{
-  if(e.target!==stage||drag||mousePan||rigDrag)return
+  if(e.target!==stage||mousePan||rigDrag)return
+  if(drag){
+    if(e.pointerType!=='touch'||drag.pointer!=='touch')return
+    const finger=drag
+    end(false)
+    touches.set(finger.id,finger.pos)
+  }
   if(e.pointerType==='mouse'&&e.button===1){
     e.preventDefault()
     if(touches.size)return
@@ -636,13 +833,18 @@ stage.onpointerdown=e=>{
   }
   if(e.button!==0)return
   if(timer){stop();refresh()}
-  if(e.pointerType==='touch'||tool==='Pan'){
+  if((e.pointerType==='touch'&&(preferences['One finger']==='Pan'||touches.size))||tool==='Pan'){
     stage.setPointerCapture(e.pointerId)
     touches.set(e.pointerId,pos(e));anchorStart();return
   }
   const [a,b]=point(e)
   if(a<0||b<0||a>=doc.w||b>=doc.h)return
   if(rigMode){startRig(e);return}
+  if(tool==='Select'&&method==='Polygon'){
+    if(poly.length>=3&&poly[0][0]===a&&poly[0][1]===b)finishPolygon()
+    else{poly.push([a,b]);drawOverlay()}
+    return
+  }
   if(tool==='Pick'){if(pickVisibleColor(a,b))choose('Pencil');return}
   const l=doc.layers[i]
   if(tool!=='Select'&&(l.locked||!l.visible||l.parent||Object.keys(l.keys).length))
@@ -651,9 +853,9 @@ stage.onpointerdown=e=>{
   stage.setPointerCapture(e.pointerId)
   try{
     const d=tool==='Select'?null:fork(doc),p=d?cel(d,i,t):null
-    drag={id:e.pointerId,d,p,selection,source:['Line','Move'].includes(tool)?p.slice():null,start:[a,b],prev:[a,b],color:tool==='Eraser'?0:rgba($('ink').value)}
+    drag={id:e.pointerId,d,p,selection,pointer:e.pointerType,pos:pos(e),points:[[a,b]],trail:[],operation:e.altKey?'Subtract':e.shiftKey?'Add':operation,source:['Line','Move','Rectangle','Ellipse'].includes(tool)?p.slice():null,start:[a,b],prev:[a,b],color:tool==='Eraser'?0:rgba($('ink').value)}
     paint(e)
-    if(tool==='Fill')end(true)
+    if((tool==='Fill'||tool==='Select'&&['Wand','Color'].includes(method))&&e.pointerType!=='touch')end(true)
     else if(d)render(d,t)
   }catch(err){end(false);error(err)}
 }
@@ -669,8 +871,13 @@ stage.onpointermove=e=>{
   }
   $('coords').textContent=point(e).join(', ')
   if(drag?.id===e.pointerId){
-    for(const sample of e.getCoalescedEvents?.()??[])paint(sample)
-    paint(e)
+    if(drag.pointer==='touch')drag.pos=pos(e)
+    if(tool==='Pencil'||tool==='Eraser')for(const sample of e.getCoalescedEvents?.()??[])paint(sample)
+    if(tool==='Select'&&method==='Lasso')for(const sample of e.getCoalescedEvents?.()??[]){
+      const [x,y]=point(sample),a=clamp(x,doc.w),b=clamp(y,doc.h)
+      if(a!==drag.prev[0]||b!==drag.prev[1])drag.points.push(drag.prev=[a,b])
+    }
+    if(tool!=='Fill'&&!(tool==='Select'&&['Wand','Color'].includes(method)))paint(e)
     if(drag.d)render(drag.d,t)
   }else if(touches.has(e.pointerId)){
     touches.set(e.pointerId,pos(e))
@@ -684,7 +891,7 @@ stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=e=>{
   if(mousePan?.id===e.pointerId){releaseMousePan();return}
   if(touches.delete(e.pointerId))anchorStart()
   if(drag?.id!==e.pointerId)return
-  if(e.type==='pointerup'&&e.pointerType!=='pen')paint(e)
+  if(e.type==='pointerup'&&tool!=='Fill'&&!(tool==='Select'&&['Wand','Color'].includes(method))&&(e.pointerType!=='pen'||tool==='Select'||drag.source))paint(e)
   end(e.type==='pointerup')
 }
 stage.onwheel=e=>{e.preventDefault();if(!drag&&!mousePan)zoom(scale<1?scale*(e.deltaY>0?.5:2):scale-Math.sign(e.deltaY),...pos(e))}
@@ -709,9 +916,9 @@ window.addEventListener('beforeunload',preserveOnExit)
 window.onbeforeunload=e=>{if(drag||saved!==dirty){e.preventDefault();e.returnValue=true}}
 
 $('part').onclick=()=>{
-  if(!selection)return
+  if(!selection||drag||rigDrag)return
   const d=fork(doc)
-  try{separate(d,i,t,selection);selection=null;change(d,i+1)}catch(e){error(e)}
+  try{separate(d,i,t,selection.box,selection.bits);change(d,i+1,t,true,null)}catch(e){error(e)}
 }
 $('onion').onclick=()=>{onion=!onion;pressed($('onion'),onion);refresh()}
 $('map').onclick=()=>{
@@ -723,7 +930,7 @@ $('map').onclick=()=>{
 }
 document.addEventListener('click',e=>{if(drag||rigDrag){e.preventDefault();e.stopPropagation()}},true)
 function replace(d){
-  selection=null;change(d,d.layers.length-1,0);fit()
+  change(d,d.layers.length-1,0,true,null);fit()
 }
 $('new').onclick=()=>{
   const sizes=['Custom','16 × 16','32 × 32','64 × 64','128 × 128','256 × 256']
@@ -918,15 +1125,45 @@ window.onkeydown=e=>{
   if(document.querySelector('dialog[open]')||drag||rigDrag||e.target.matches('input,select'))return
   const k=e.key.toLowerCase()
   if(e.ctrlKey||e.metaKey){
+    const action={a:'Select all',x:'Cut',c:'Copy',v:'Paste in place',i:'Invert',d:'Deselect'}[k]
+    if(action){
+      if((k==='c'||k==='x')&&!selection||k==='v'&&!clipboard)return
+      e.preventDefault()
+      try{if(k==='d')deselect();else selectionAction(action)}catch(err){error(err)}
+      return
+    }
     if(!['s','z','y','o'].includes(k))return
     e.preventDefault()
     if(k==='s')$('backup').click()
     else if(k==='o')$('open').click()
     else history(k==='y'||e.shiftKey)
-  }else if(k==='escape'){if(rigMode)setRigMode(null);else{selection=null;refresh()}}
+  }else if(k==='escape'){if(rigMode)setRigMode(null);else deselect()}
+  else if(selection&&['arrowleft','arrowright','arrowup','arrowdown'].includes(k)){
+    e.preventDefault()
+    if(!writable())return status('Choose an unlocked, visible, unposed layer',true)
+    const [dx,dy]={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[k]
+    const [l,top,w,h]=selection.box
+    if(l+dx<0||top+dy<0||l+w+dx>doc.w||top+h+dy>doc.h)return
+    try{
+      const d=fork(doc),p=cel(d,i,t)
+      const next=transformPixels(p,p.slice(),doc.w,selection,dx,dy)
+      change(d,i,t,true,next)
+    }catch(err){error(err)}
+  }
+  else if(k==='enter'&&poly.length){e.preventDefault();finishPolygon()}
+  else if(k==='delete'||k==='backspace'){
+    e.preventDefault()
+    if(e.repeat)return
+    if(e.shiftKey)$('deleteFrame').click()
+    else if(selection)try{selectionAction('Delete pixels')}catch(err){error(err)}
+  }else if(k===','||k==='.'){
+    const by=k===','?-1:1
+    if(doc.frames[t+by]){stop();t+=by;refresh()}
+  }
   else if(k===' '&&e.target===document.body){e.preventDefault();$('play').click()}
   else if(!e.altKey){
-    const match={b:'Pencil',e:'Eraser',g:'Fill',i:'Pick',m:'Select',v:'Move',h:'Pan',l:'Line'}[k]
+    if(k==='w'||k==='q'){method=k==='w'?'Wand':'Lasso';poly=[];choose('Select');drawOverlay();return}
+    const match={b:'Pencil',e:'Eraser',g:'Fill',i:'Pick',m:'Select',v:'Move',h:'Pan',l:'Line',r:'Rectangle',o:'Ellipse'}[k]
     if(match)choose(match)
   }
 }

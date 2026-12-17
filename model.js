@@ -213,7 +213,7 @@ export function remap(p,palette){
     return cache.get(rgb)|(v&255)
   })
 }
-export function separate(d,i,t,[x,y,w,h]){
+export function separate(d,i,t,[x,y,w,h],bits=null,copy=false){
   const l=d.layers[i]
   if(l.locked||!l.visible||l.parent||Object.keys(l.keys).length||l.opacity!==1)throw Error('Use an unlocked, unposed layer at full opacity')
   const f=d.frames[t],key=f.cels[l.id]
@@ -222,15 +222,21 @@ export function separate(d,i,t,[x,y,w,h]){
   a.x=x+w/2;a.y=y+h/2
   d.layers.splice(i+1,0,a)
   // Unlink this cel before cutting so other frames retain their source.
-  const k=id()
-  d.pixels[k]=d.pixels[key]
-  f.cels[l.id]=k
-  if(!d.frames.some(frame=>frame.cels[l.id]===key))delete d.pixels[key]
-  const src=cel(d,i,t),dest=cel(d,i+1,t)
+  let src=d.pixels[key]
+  if(!copy){
+    const k=id()
+    d.pixels[k]=src
+    f.cels[l.id]=k
+    if(!d.frames.some(frame=>frame.cels[l.id]===key))delete d.pixels[key]
+    src=cel(d,i,t)
+  }
+  const dest=cel(d,i+1,t)
   for(let j=y;j<y+h;j++){
     const start=j*d.w+x
-    dest.set(src.subarray(start,start+w),start)
-    src.fill(0,start,start+w)
+    for(let n=start;n<start+w;n++)if(!bits||bits[n]){
+      dest[n]=src[n]
+      if(!copy)src[n]=0
+    }
   }
 }
 

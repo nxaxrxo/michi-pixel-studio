@@ -18,7 +18,8 @@
 <section>
 <main id="stage">
 <div id="paper"><canvas id="art"></canvas><canvas id="overlay"></canvas></div>
-<nav id="tools"></nav>
+<nav id="tools" aria-label="Drawing tools"></nav>
+<div id="options" role="group" aria-label="Tool options" hidden></div>
 <div id="rig-hud" hidden><span></span><button id="leave-rig"></button></div>
 <div class="history"><button id="undo"></button><button id="redo"></button></div>
 <div id="view"><button id="minus">−</button><small id="zoom"></small><button id="plus">+</button><button id="fit">Fit</button><button id="grid">Grid</button></div>
@@ -42,7 +43,7 @@
 </aside>
 </section>
 <footer>
-<div class="row timeline"><button id="play"></button><div id="frames"></div><button id="onion" title="Previous frame overlay">Onion</button><button id="append">+</button><button id="copy">Copy</button><button id="link">Link</button><button id="frame">Timing</button></div>
+<div class="row timeline"><button id="play"></button><div id="frames"></div><button id="onion" title="Previous frame overlay">Onion</button><button id="append">+</button><button id="copy">Copy</button><button id="link">Link</button><button id="deleteFrame"></button><button id="earlier"></button><button id="later"></button><button id="frame">Timing</button></div>
 <div class="row info"><small id="dim"></small><small id="coords"></small><span class="space"></span><output id="status">Opening…</output></div>
 </footer>
 <dialog id="dialog" aria-labelledby="heading"><h3 id="heading"></h3><div id="fields"></div><div class="row"><span class="space"></span><button id="close">Cancel</button><button id="ok" class="primary">Apply</button></div></dialog>
