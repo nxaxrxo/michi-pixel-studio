@@ -1282,6 +1282,46 @@ $('removeBg').onclick=()=>{
   if(!writable())return status('Choose an unlocked, visible, unposed layer',true)
   edit(d=>removeFlatBackground(d,i,t))
 }
+// Preserve straight RGB from 8-bit RGBA PNGs. Canvas premultiplies alpha,
+// which can change the winning color bin even for nearly opaque samples.
+// Browser decoding has already validated the image and bounded its dimensions.
+async function straightPNG(file,w,h){
+  if(file.type!=='image/png'||typeof DecompressionStream==='undefined')return
+  const bytes=new Uint8Array(await file.arrayBuffer()),v=new DataView(bytes.buffer)
+  if(bytes.length<33||v.getUint32(0)!==0x89504e47||v.getUint32(16)!==w||v.getUint32(20)!==h||
+     bytes[24]!==8||bytes[25]!==6||bytes[28]!==0)return
+  const chunks=[]
+  for(let i=8;i+12<=bytes.length;){
+    const len=v.getUint32(i),type=v.getUint32(i+4)
+    if(i+12+len>bytes.length||chunks.length>4096)return
+    if(type===0x49444154)chunks.push(bytes.subarray(i+8,i+8+len))
+    else if(![0x49484452,0x49454e44,0x63614258].includes(type))return // Honor color profiles, orientation and animation in browser.
+    i+=12+len
+  }
+  const stride=w*4+1,rows=new Uint8Array(h*stride)
+  const reader=new Blob(chunks).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
+  let offset=0
+  while(true){
+    const {value,done}=await reader.read()
+    if(done)break
+    if(offset+value.length>rows.length){await reader.cancel();return}
+    rows.set(value,offset);offset+=value.length
+  }
+  if(offset!==rows.length)return
+  const pixels=new Uint32Array(w*h),view=new DataView(rows.buffer)
+  for(let y=0;y<h;y++){
+    const start=y*stride+1,filter=rows[start-1]
+    if(filter>4)return
+    for(let i=start;filter&&i<start+stride-1;i++){
+      const left=i>=start+4?rows[i-4]:0,up=y?rows[i-stride]:0,diag=y&&i>=start+4?rows[i-stride-4]:0
+      const a=Math.abs(up-diag),b=Math.abs(left-diag),c=Math.abs(left+up-2*diag)
+      rows[i]+=filter===1?left:filter===2?up:filter===3?(left+up)>>1:
+        a<=b&&a<=c?left:b<=c?up:diag
+    }
+    for(let x=0;x<w;x++)pixels[y*w+x]=view.getUint32(start+4*x)
+  }
+  return pixels
+}
 function openImage(p,w,h,automatic=false){
   const worker=new Worker('./grid.js',{type:'module'})
   const preview=canvas(w,h)
@@ -1289,8 +1329,17 @@ function openImage(p,w,h,automatic=false){
   const note=document.createElement('small')
   let ready,analysis,seq=0
   const palettes={'Current project':doc.palette,...savedPalettes(),...presets}
+  // Widths and palette limits used in the Michi game art comparisons.
+  const atlas=[
+    ['Arcade',8,12,16,20],['Potion',16,16,24,32],['Item',16,24,32,40],
+    ['Platform / FX',24,32,48,64],['Portrait',32,48,64,80],['Airship',32,64,80,96],
+    ['Boss / building',32,72,96,120],['Parallax',64,120,160,192],
+    ['Landscape',64,144,192,240],['City',64,192,240,288]
+  ].flatMap(([name,cap,...sizes])=>sizes.map(width=>({
+    label:name+' · '+width+' px · '+cap+' colors',width,height:Math.round(width*h/w),cap
+  }))).filter(p=>p.width<=w&&p.height>=1&&p.height<=h)
   const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
-    'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background','Sample from preview'],'Background color':hex(p[0]),Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
+    'Atlas preset':['Manual / grid scale',...atlas.map(p=>p.label)],'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background','Sample from preview'],'Background color':hex(p[0]),Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
   const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
     if(v.Mode==='Original'){
       const d=project(w,h);cel(d,0,0).set(p);replace(d,0);return
@@ -1318,6 +1367,8 @@ function openImage(p,w,h,automatic=false){
   }
   controls['Hex colors'].placeholder='#181425, #ffffff'
   if(automatic)controls.Mode.value='Precision pixels'
+  const preset=controls['Atlas preset']
+  preset.disabled=true
   const slider=controls['Grid scale']
   slider.type='range'
   slider.min=1;slider.max=200;slider.step=1
@@ -1344,7 +1395,13 @@ function openImage(p,w,h,automatic=false){
     controls['Hex colors'].parentElement.style.display=names===adaptive&&choice==='Custom'?'flex':'none'
     controls['Color limit'].parentElement.style.display=names===adaptive&&choice==='Automatic'?'flex':'none'
     slider.parentElement.style.display=names===adaptive?'flex':'none'
-    readout.textContent=slider.value+'%'
+    preset.parentElement.style.display=names===adaptive?'flex':'none'
+    const selected=atlas[preset.selectedIndex-1]
+    if(selected&&(selected.width!==controls['Output width'].valueAsNumber||
+      selected.height!==controls['Output height'].valueAsNumber||
+      selected.cap!==controls['Color limit'].valueAsNumber||choice!=='Automatic'))preset.selectedIndex=0
+    readout.textContent=analysis&&(controls['Output width'].valueAsNumber!==Math.round(analysis.width*slider.value/100)||
+      controls['Output height'].valueAsNumber!==Math.round(analysis.height*slider.value/100))?'Custom':slider.value+'%'
     pending=null
     ready=null
     button.disabled=names.length>0
@@ -1377,7 +1434,18 @@ function openImage(p,w,h,automatic=false){
     request()
     readout.textContent='Custom'
   }
+  preset.oninput=()=>{
+    const p=atlas[preset.selectedIndex-1]
+    if(!p)return
+    controls['Output width'].value=p.width
+    controls['Output height'].value=p.height
+    controls.Palette.value='Automatic'
+    controls['Color limit'].value=p.cap
+    slider.value=Math.round(100*p.width/analysis.width)
+    request()
+  }
   slider.oninput=()=>{
+    preset.selectedIndex=0
     if(!analysis)return
     const ratio=slider.valueAsNumber/100
     controls['Output width'].value=Math.max(1,Math.min(w,Math.round(analysis.width*ratio)))
@@ -1401,6 +1469,7 @@ function openImage(p,w,h,automatic=false){
       return
     }
     analysis=result
+    preset.disabled=!atlas.length
     slider.max=Math.max(100,Math.min(200,Math.floor(100*Math.min(w/analysis.width,h/analysis.height))))
     slider.value=100
     const [a,b]=analysis.classic
@@ -1425,7 +1494,8 @@ $('convert-file').onchange=$('file').onchange=async e=>{
       const w=img.width,h=img.height
       if(w>2048||h>2048){img.close();throw Error('Image limit is 2048 × 2048')}
       const c=canvas(w,h);ctx(c).drawImage(img,0,0);img.close()
-      openImage(words(c),w,h,e.target.id==='convert-file')
+      const raw=await straightPNG(file,w,h).catch(()=>null)
+      openImage(raw??words(c),w,h,e.target.id==='convert-file')
     }else{
       const d=decode(new Uint8Array(await file.arrayBuffer()))
       modal('Open project?',{note:document.createTextNode('Replaces the current canvas. Save a copy first to keep it separately.')},()=>replace(d),'Open')
