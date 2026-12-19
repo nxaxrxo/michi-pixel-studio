@@ -1,8 +1,8 @@
 const prefix = 'pixel-studio-probe-' + self.registration.scope + '-'
-const version = prefix + '6bb122dbda8abdf38dbf'
+const version = prefix + '83bb6fb6adde4ba870b1'
 const files = [
   './','index.html','studio.css','app.js','tutorial.js','model-workspace.js',
-  'three-raster.js','model.js','editing.js','library.js','palette-io.js','effects.js','storage.js','grid.js','fflate.js','updates.js',
+  'three-raster.js','model.js','editing.js','library.js','palette-io.js','effects.js','storage.js','grid.js','illustration.js','fflate.js','updates.js',
   'app.webmanifest','michi-32.png','michi-180.png','michi-192.png','michi-512.png'
 ]
 

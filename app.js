@@ -1338,7 +1338,7 @@ function openImage(p,w,h,automatic=false){
   ].flatMap(([name,cap,...sizes])=>sizes.map(width=>({
     label:name+' · '+width+' px · '+cap+' colors',width,height:Math.round(width*h/w),cap
   }))).filter(p=>p.width<=w&&p.height>=1&&p.height<=h)
-  const fields={preview,note,Mode:['Original','Precision pixels','Recover grid'],
+  const fields={preview,note,Mode:['Original','Precision pixels','Illustration or photo','Recover grid'],
     'Atlas preset':['Manual / grid scale',...atlas.map(p=>p.label)],'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background','Sample from preview'],'Background color':hex(p[0]),Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
   const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
     if(v.Mode==='Original'){
@@ -1356,7 +1356,7 @@ function openImage(p,w,h,automatic=false){
   const sample=controls['Background color']
   sample.type='color'
   preview.onclick=e=>{
-    if(controls.Background.value!=='Sample from preview'||controls.Mode.value!=='Precision pixels')return
+    if(controls.Background.value!=='Sample from preview'||!['Precision pixels','Illustration or photo'].includes(controls.Mode.value))return
     const r=preview.getBoundingClientRect()
     const fit=Math.min(r.width/preview.width,r.height/preview.height)
     const u=.5+(e.clientX-r.left-r.width/2)/(fit*preview.width)
@@ -1375,7 +1375,19 @@ function openImage(p,w,h,automatic=false){
   const readout=document.createElement('span')
   slider.parentElement.append(readout)
   const button=$('ok')
-  let pending=null,running=false
+  let pending=null,running=false,measured
+  function resetGrid(){
+    if(!measured)return
+    const ratio=Math.min(1,320/Math.max(w,h))
+    const photo=controls.Mode.value==='Illustration or photo'
+    analysis=photo?{width:Math.max(1,Math.round(w*ratio)),height:Math.max(1,Math.round(h*ratio))}:measured
+    preset.selectedIndex=0
+    slider.max=Math.max(100,Math.min(200,Math.floor(100*Math.min(w/analysis.width,h/analysis.height))))
+    slider.value=100
+    controls['Output width'].value=analysis.width;controls['Output height'].value=analysis.height
+    controls['Color limit'].value=photo?48:analysis.strong?0:24
+    request()
+  }
   function sendLatest(){
     if(running||!pending)return
     running=true
@@ -1384,7 +1396,7 @@ function openImage(p,w,h,automatic=false){
   }
   function request(){
     const mode=controls.Mode.value
-    const names=mode==='Original'?[]:mode==='Precision pixels'?adaptive:classic
+    const names=mode==='Original'?[]:mode==='Recover grid'?classic:adaptive
     for(const key of [...adaptive,...classic])controls[key].parentElement.style.display=names.includes(key)?'flex':'none'
     const choice=controls.Palette.value
     const sampling=names===adaptive&&controls.Background.value==='Sample from preview'
@@ -1434,6 +1446,7 @@ function openImage(p,w,h,automatic=false){
     request()
     readout.textContent='Custom'
   }
+  controls.Mode.oninput=()=>{if(measured)resetGrid();else request()}
   preset.oninput=()=>{
     const p=atlas[preset.selectedIndex-1]
     if(!p)return
@@ -1464,19 +1477,16 @@ function openImage(p,w,h,automatic=false){
       button.disabled=false
       preview.width=result.width;preview.height=result.height;pixels(preview,result.out)
       const explanation=controls.Mode.value==='Recover grid'?'partial cells trimmed':
+        controls.Mode.value==='Illustration or photo'?'illustration · grouped tones':
         analysis.strong?'repeated grid detected':'irregular edges · check output size'
       note.textContent='Recovered · '+result.width+' × '+result.height+' · '+explanation+(result.matte==='uncertain'?' · no clear background found':result.matte==='removed'?' · background removed':'')
       return
     }
-    analysis=result
+    measured=result
     preset.disabled=!atlas.length
-    slider.max=Math.max(100,Math.min(200,Math.floor(100*Math.min(w/analysis.width,h/analysis.height))))
-    slider.value=100
-    const [a,b]=analysis.classic
+    const [a,b]=measured.classic
     controls.Width.value=a.step;controls.Height.value=b.step;controls.X.value=a.offset;controls.Y.value=b.offset
-    controls['Output width'].value=analysis.width;controls['Output height'].value=analysis.height
-    controls['Color limit'].value=analysis.strong?0:24
-    request()
+    resetGrid()
     if(controls.Mode.value==='Original')note.textContent='Estimated cell '+a.step+' × '+b.step+' · Precision suggestion '+analysis.width+' × '+analysis.height
   }
   request()

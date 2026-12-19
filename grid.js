@@ -1,3 +1,4 @@
+import {paintCells,cluster} from './illustration.js'
 import {remap} from './model.js'
 export function pitch(p,w,h,vertical=false){
   const n=vertical?h:w,edges=new Float64Array(n),stride=vertical?w:1
@@ -772,10 +773,18 @@ function reconstruct(p,w,h,width,height,out){
 }
 
 
-export function precision(p,w,h,analysis,width,height,colors=0,palette=null,background="keep"){
+export function precision(p,w,h,analysis,width,height,colors=0,palette=null,background="keep",illustration=false){
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>w||height>h)
     throw Error('Choose a target size within the original image')
   if(!Number.isInteger(colors)||colors<0||colors>256)throw Error('Use 0–256 colors')
+  if(illustration){
+    const xs=boundaries(analysis.x,width,false),ys=boundaries(analysis.y,height,false)
+    const src=paintCells(p,w,xs,ys)
+    const matte=background==='keep'?'kept':cutout(p,w,h,xs,ys,src,background)
+    const out=palette?remap(src,palette):src.slice()
+    if(colors&&!palette)reduceColors(out,colors)
+    return {width,height,out:palette||colors?cluster(src,out,width):src,palette,matte}
+  }
   // Snapping helps near the inferred grid. With large reductions of
   // irregular art, uniform cells keep small silhouettes from warping.
   const snap=analysis.strong||width>=analysis.width*.74&&height>=analysis.height*.74
@@ -802,6 +811,7 @@ if(typeof self!=='undefined'&&typeof document==='undefined')self.onmessage=({dat
   try{
     if(!analysis)analysis=analyze(p,w,h)
     const result=!args?{classic:[pitch(p,w,h),pitch(p,w,h,true)],width:analysis.width,height:analysis.height,strong:analysis.strong}:
+      mode==='Illustration or photo'?precision(p,w,h,analysis,args[0],args[1],args[2],args[3],args[4],true):
       mode==='Precision pixels'?precision(p,w,h,analysis,...args):recover(p,w,h,...args)
     self.postMessage({seq,result})
   }catch(e){self.postMessage({seq,result:{error:e.message}})}
