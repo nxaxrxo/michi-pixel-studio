@@ -2,7 +2,8 @@ export const lessons = [
   ['Project gallery', [
     ['Start here','Michi opens to the project gallery. All projects shows every project, including projects inside folders. Visible previews play their animations. In the editor, tap the grid button to return to the gallery.'],
     ['Create and import','Tap plus to name and create a canvas. Use Open to import a file as a separate project.'],
-    ['Organize projects','Tap the folder with a plus to create a folder. Use the pencil to rename a project, the folder with an arrow to move it, or Duplicate to make an independent copy.']
+    ['Organize projects','Tap the folder with a plus to create a folder. Use the pencil to rename a project, the folder with an arrow to move it, or Duplicate to make an independent copy.'],
+    ['Trash','Use the bin under a preview to move the project to Trash. Open the bin at the top to restore it to its original folder or permanently delete it and its recovery copies. Exported files are separate.']
   ]],
   ['Draw and navigate', [
     ['Desktop','Left drag draws. Hold the middle mouse button and drag anywhere on the canvas to pan. Right-click a transparent or translucent pixel to erase. Right-click an opaque pixel to pick its color and switch back from Eraser to Pencil. The eyedropper works the same way. Scroll to zoom around the pointer.'],

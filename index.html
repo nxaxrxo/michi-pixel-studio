@@ -2,14 +2,14 @@
 <html lang="en" data-theme="dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#29243e">
+<meta name="theme-color" content="#242139">
 <link rel="manifest" href="app.webmanifest"><link rel="icon" href="michi-32.png"><link rel="apple-touch-icon" href="michi-180.png">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-src 'none'">
 <title>Michi Pixel Studio</title>
 <link rel="stylesheet" href="studio.css">
 <body inert>
 <header>
-<strong><img src="michi-192.png" alt="">Michi Pixel Studio</strong>
+<strong><img src="michi-192.png" alt="Michi Pixel Studio"><span id="document-name">Michi Pixel Studio</span></strong>
 <button id="projects"></button><button id="new">New</button><button id="open">Open</button><button id="convert"></button><button id="removeBg"></button><input id="convert-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 <input type="file" id="file" hidden>
 <button id="backup">Save Project</button><button id="export" class="primary">Export</button>
@@ -49,8 +49,41 @@
 <dialog id="gallery" aria-labelledby="gallery-title">
 <div class="shelf-wrap">
 <div class="row shelf-brand"><strong><img src="michi-192.png" alt="">Michi Pixel Studio</strong><span class="space"></span><div class="row" id="shelf-tools"></div></div>
-<div class="row shelf-head"><h1 id="gallery-title" tabindex="-1" autofocus>Projects</h1><input type="search" placeholder="Search projects" aria-label="Search projects" id="find-project"></div>
-<div class="row" id="crumbs"></div><output id="shelf-note" role="status"></output><div id="project-grid"></div>
+<div class="shelf-head">
+<div class="shelf-intro"><h1 id="gallery-title" tabindex="-1" autofocus>Projects</h1><p id="project-count"></p></div>
+<svg class="michi-hills" viewBox="0 0 170 46" shape-rendering="crispEdges" aria-hidden="true">
+  <defs>
+    <path id="glint" d="M2 0h1v2h2v1H3v2H2V3H0V2h2z"/>
+    <path id="bloom" d="M1 0h2v1h1v2H3v1H1V3H0V1h1z"/>
+  </defs>
+  <g fill="var(--moon)">
+    <path d="M77 5h7v1h-3v2h-2v5h1v2h2v1h5v-1h2v2h-2v2h-3v1h-7v-1h-2v-2h-2v-3h-1V9h2V7h3z"/>
+    <use href="#glint" x="48" y="15"/><use href="#glint" x="97" y="9"/><use href="#glint" x="144" y="5"/>
+    <path d="M28 25h1v1h-1zm34-20h1v1h-1zm29 18h2v2h-2zm21-17h1v1h-1zm24 14h2v2h-2zm22-10h1v1h-1z"/>
+  </g>
+  <path fill="var(--cloud)" d="M22 18h8v-2h4v-3h8v2h3v3h5v2H22zM128 13h8v-3h4V8h7v2h4v3h9v2h-32zM58 25h9v-2h6v2h6v2H58z"/>
+  <path fill="var(--hill-1)" d="M0 46v-1h12v-2h7v-3h8v-3h7v-3h9v-3h7v-2h10v2h9v3h9v2h12v-3h7v-3h8v-2h14v2h15v-3h7v-2h8v-3h9v-2h12v26z"/>
+  <path fill="var(--hill-2)" d="M24 46v-2h15v-2h11v-3h12v-2h9v-3h9v-3h10v-2h8v2h7v4h20v-1h13v-2h10v-3h7v-3h15v20z"/>
+  <path fill="var(--hill-3)" d="M60 46v-1h13v-2h12v-2h9v-3h10v-2h27v2h11v2h12v-2h10v-2h6v10z"/>
+  <g fill="#fff1df">
+    <path d="M109 26v-9h2v2h2v2h8v-2h2v-2h2v12h-2v2h2v3h1v2h-18v-3h2v-3h-1zM125 34h6v-2h2v-4h3v5h-2v2h-2v1h-7z"/>
+    <path fill="#f3a5b7" d="M110 20h1v1h1v1h-2zm13 0h1v2h-2v-1h1zM110 27h2v1h-2zm12 0h2v1h-2z"/>
+    <path fill="#504166" d="M112 24h2v2h-2zm8 0h2v2h-2zm-4 3h2v1h-2z"/>
+    <path fill="#f4a1b6" d="M110 30h14v2h-14zm10 2h2v3h-2z"/>
+  </g>
+  <path fill="var(--heart)" d="M102 17h2v1h1v-1h2v3h-1v1h-1v1h-1v-1h-1v-1h-1z"/>
+  <g fill="#ffb5d6"><use href="#bloom" x="88" y="38"/><use href="#bloom" x="152" y="36"/></g>
+  <g fill="#ffdb9a"><use href="#bloom" x="96" y="34"/><use href="#bloom" x="139" y="38"/></g>
+  <path fill="#97e2cd" d="M80 44v-3h2v2h1v-3h1v4zm21-6v-3h1v2h2v-1h1v2zm57 2v-4h1v2h2v-3h1v5z"/>
+</svg>
+</div>
+<div class="shelf-controls row">
+<div class="row" id="crumbs"></div>
+<span class="space"></span>
+<label class="shelf-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input type="search" placeholder="Search projects" aria-label="Search projects" id="find-project"></label>
+<div class="row" id="shelf-actions"></div>
+</div>
+<output id="shelf-note" role="status"></output><div id="project-grid"></div>
 </div></dialog>
 <dialog id="dialog" aria-labelledby="heading"><h3 id="heading"></h3><div id="fields"></div><div class="row"><span class="space"></span><button id="close">Cancel</button><button id="ok" class="primary">Apply</button></div></dialog>
 <dialog id="guide" aria-labelledby="guide-title"><header><h2 id="guide-title">Studio guide</h2><button></button></header><nav aria-label="Tutorial topics"></nav><article></article></dialog>

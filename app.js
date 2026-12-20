@@ -57,6 +57,7 @@ async function flush(){
 function identify(meta){
   current=meta
   document.title=meta.name+' · Michi Pixel Studio'
+  $('document-name').textContent=meta.name
   $('projects').title='Projects · '+meta.name
 }
 async function activate(meta,d,active,bytes){
@@ -86,7 +87,7 @@ async function switchTo(task){
 function openProject(row){
   return switchTo(async()=>{
     const data=await store.read(row.id)
-    if(!data)throw Error('Project unavailable')
+    if(!data||data.meta.trashed)throw Error('Project unavailable · Check Trash or reopen the library')
     const {meta,bytes}=data
     if(meta.id===current?.id&&meta.rev===current.rev){
       shelf.hide();identify(meta);return
@@ -247,7 +248,7 @@ function zoom(s,a=stage.clientWidth/2,b=stage.clientHeight/2){
 }
 function thumb(c){
   const m=canvas(32,32),g=ctx(m),s=32/Math.max(c.width,c.height)
-  g.imageSmoothingEnabled=false;g.drawImage(c,0,0,c.width*s,c.height*s)
+  g.imageSmoothingEnabled=false;g.drawImage(c,Math.floor((32-c.width*s)/2),Math.floor((32-c.height*s)/2),c.width*s,c.height*s)
   return m
 }
 function ink(value){
@@ -313,6 +314,7 @@ function refresh(){
     icon(button(row,'',()=>edit(d=>d.layers[k].visible=!l.visible)),l.visible?'eye':'hidden',l.visible?'Hide layer':'Show layer')
     const p=doc.pixels[doc.frames[t].cels[l.id]]
     if(p){const c=canvas(doc.w,doc.h);pixels(c,p);row.append(thumb(c))}
+    else row.append(canvas(32,32))
     button(row,(l.locked?'▣ ':'')+l.name,()=>{i=k;refresh()})
     $('list').prepend(row)
   })
@@ -324,7 +326,12 @@ function refresh(){
   if(colors.dataset.palette!==signature){
     colors.dataset.palette=signature
     colors.replaceChildren()
-    for(const h of doc.palette)button(colors,'',()=>ink(h),h.toLowerCase()).style.background=h
+    for(const h of doc.palette){
+      const swatch=button(colors,'',()=>ink(h),h.toLowerCase())
+      swatch.style.background=h
+      const [r,g,b]=h.slice(1).match(/../g).map(x=>parseInt(x,16))
+      swatch.style.color=.21*r+.72*g+.07*b>145?'#241d37':'#fff'
+    }
     ink($('ink').value)
   }
   $('frames').replaceChildren()
@@ -799,7 +806,7 @@ function applyAppearance() {
   const dark = preferences.Theme === 'System' ? systemTheme.matches : preferences.Theme === 'Dark'
   root.dataset.theme = dark ? 'dark' : 'light'
   root.style.fontSize = (16 * parseFloat(preferences['Interface size']) / 100) + 'px'
-  document.querySelector('meta[name=theme-color]').content = dark ? '#29243e' : '#f7f4ff'
+  document.querySelector('meta[name=theme-color]').content = dark ? '#242139' : '#f6f4fd'
 }
 systemTheme.addEventListener('change', applyAppearance)
 applyAppearance()
@@ -1704,7 +1711,17 @@ $('projects').onclick=async()=>{
 $('gallery').showModal()
 try{
   store=await openProjects()
-  shelf=gallery({store,modal,render,icon,open:openProject,updated:meta=>{if(meta.id===current?.id&&meta.rev===current.rev+1)identify(meta)}})
+  shelf=gallery({store,modal,render,icon,open:openProject,updated(meta){
+    if(meta.id!==current?.id)return
+    if(meta.trashed){
+      db?.close();db=null;current=null;undo=[];redo=[];clipboard=null
+      doc=project();t=0;i=1;selection=null;poly=[];rigMode=null
+      editId=checkpointId=pendingWrite=null
+      $('document-name').textContent='Michi Pixel Studio'
+      $('rig-hud').hidden=true
+      fit();refresh()
+    }else if(meta.rev===current.rev+1)identify(meta)
+  }})
   let warning
   try{await importLegacy()}catch(e){warning=e}
   await shelf.show()

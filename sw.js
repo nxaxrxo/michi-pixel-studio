@@ -1,5 +1,5 @@
 const prefix = 'pixel-studio-probe-' + self.registration.scope + '-'
-const version = prefix + 'd971f17c8bdcf432fac2'
+const version = prefix + '740b8a20e70805c2b997'
 const files = [
   './','index.html','studio.css','app.js','gallery.js','project-store.js','tutorial.js','model-workspace.js',
   'three-raster.js','model.js','editing.js','library.js','palette-io.js','effects.js','storage.js','grid.js','illustration.js','fflate.js','updates.js',

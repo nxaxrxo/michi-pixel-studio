@@ -5,8 +5,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#29243e",
-  "theme_color": "#29243e",
+  "background_color": "#242139",
+  "theme_color": "#242139",
   "icons": [
     {
       "src": "michi-192.png",

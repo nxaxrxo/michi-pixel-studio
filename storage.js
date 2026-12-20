@@ -33,6 +33,16 @@ export function connect(prefix=''){
             }
           })
         },
+        purge(){
+          return new Promise((ok,fail)=>{
+            const tx=db.transaction('work','readwrite')
+            const store=tx.objectStore('work')
+            tx.onabort=()=>fail(tx.error??Error('Could not delete project recovery'))
+            tx.oncomplete=()=>ok()
+            store.delete(prefix+'current')
+            for(let i=0;i<3;i++)store.delete(prefix+'backup'+i)
+          })
+        },
         backups(){
           return Promise.all([0,1,2].map(i=>new Promise((ok,fail)=>{
             const req=db.transaction('work').objectStore('work').get(prefix+'backup'+i)
@@ -84,4 +94,17 @@ export function clearInterrupted(writeId, storage, projectId='') {
     storage??=localStorage
     if(JSON.parse(storage.getItem(draftKey))?.writeId===writeId)storage.removeItem(draftKey)
   } catch {}
+}
+
+export async function purgeRecovery(projectId){
+  if(!projectId)throw new Error('Deleting recovery requires a project ID')
+  const legacy=projectId==='legacy'
+  const db=await connect(legacy?'':projectId+':')
+  try {
+    await db.purge()
+  } finally {
+    db.close()
+  }
+  localStorage.removeItem(draftPrefix+':'+projectId)
+  if(legacy)localStorage.removeItem(draftPrefix)
 }
