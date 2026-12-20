@@ -1067,11 +1067,12 @@ function end(commit){
   $('part').disabled=!selection
 }
 function pickVisibleColor(a,b) {
-  if(a<0||b<0||a>=doc.w||b>=doc.h)return false
+  if(a<0||b<0||a>=doc.w||b>=doc.h)return
   const [red,green,blue,alpha]=ctx(art).getImageData(a,b,1,1).data
-  if(!alpha)return false
+  // Sample the visible composite, excluding the checkerboard and onion skin.
+  if(alpha<255){choose('Eraser');return}
   ink(hex(((red<<24)|(green<<16)|(blue<<8)|alpha)>>>0))
-  return true
+  if(tool==='Pick'||tool==='Eraser')choose('Pencil')
 }
 stage.oncontextmenu=e=>{if(e.target===stage)e.preventDefault()}
 stage.onauxclick=e=>{if(e.target===stage&&e.button===1)e.preventDefault()}
@@ -1141,7 +1142,7 @@ stage.onpointerdown=e=>{
     else{poly.push([a,b]);drawOverlay()}
     return
   }
-  if(tool==='Pick'){if(pickVisibleColor(a,b))choose('Pencil');return}
+  if(tool==='Pick'){pickVisibleColor(a,b);return}
   const l=doc.layers[i]
   if(tool!=='Select'){
     if(l.locked)return hint('Layer locked · Unlock it in Layers to draw')
