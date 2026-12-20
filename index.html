@@ -10,7 +10,7 @@
 <body inert>
 <header>
 <strong><img src="michi-192.png" alt="">Michi Pixel Studio</strong>
-<button id="new">New</button><button id="open">Open</button><button id="convert"></button><button id="removeBg"></button><input id="convert-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+<button id="projects"></button><button id="new">New</button><button id="open">Open</button><button id="convert"></button><button id="removeBg"></button><input id="convert-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 <input type="file" id="file" hidden>
 <button id="backup">Save Project</button><button id="export" class="primary">Export</button>
 <span class="space"></span><button id="apply-update" hidden></button><button id="models-button" aria-haspopup="dialog"></button><button id="tutorial" aria-haspopup="dialog"></button><button id="settings" aria-haspopup="dialog"></button><button id="panels"></button>
@@ -46,6 +46,12 @@
 <div class="row timeline"><button id="play"></button><div id="frames"></div><button id="onion" title="Previous frame overlay">Onion</button><button id="append">+</button><button id="copy">Copy</button><button id="link">Link</button><button id="deleteFrame"></button><button id="earlier"></button><button id="later"></button><button id="frame">Timing</button></div>
 <div class="row info"><small id="dim"></small><small id="coords"></small><span class="space"></span><output id="status">Opening…</output></div>
 </footer>
+<dialog id="gallery" aria-labelledby="gallery-title">
+<div class="shelf-wrap">
+<div class="row shelf-brand"><strong><img src="michi-192.png" alt="">Michi Pixel Studio</strong><span class="space"></span><div class="row" id="shelf-tools"></div></div>
+<div class="row shelf-head"><h1 id="gallery-title" tabindex="-1" autofocus>Projects</h1><input type="search" placeholder="Search projects" aria-label="Search projects" id="find-project"></div>
+<div class="row" id="crumbs"></div><output id="shelf-note" role="status"></output><div id="project-grid"></div>
+</div></dialog>
 <dialog id="dialog" aria-labelledby="heading"><h3 id="heading"></h3><div id="fields"></div><div class="row"><span class="space"></span><button id="close">Cancel</button><button id="ok" class="primary">Apply</button></div></dialog>
 <dialog id="guide" aria-labelledby="guide-title"><header><h2 id="guide-title">Studio guide</h2><button></button></header><nav aria-label="Tutorial topics"></nav><article></article></dialog>
 <dialog id="models" aria-labelledby="model-title">

@@ -118,7 +118,7 @@ export function openModels(dialog, {width, height, palette, capture, icon}) {
     update()
   }
   canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{drag=null}
-  panel('model-capture').onclick=()=>{
+  panel('model-capture').onclick=async()=>{
     try {
       if(!ready)return
       const current=options()
@@ -135,7 +135,7 @@ export function openModels(dialog, {width, height, palette, capture, icon}) {
         duration=Math.max(1,Math.min(60000,Math.round(1000*clip.seconds/count)))
         for(let i=0;i<count;i++)frames.push(render({...current,time:clip.seconds*i/count},false))
       }else frames.push(render(current,false))
-      capture({width:current.width,height:current.height,frames,duration,mode})
+      await capture({width:current.width,height:current.height,frames,duration,mode})
       dialog.close()
     }catch(e){note.textContent=e.message;updateAfterFailure()}
   }

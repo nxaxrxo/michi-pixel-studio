@@ -1,4 +1,9 @@
 export const lessons = [
+  ['Project gallery', [
+    ['Start here','Michi opens to the project gallery. All projects shows every project, including projects inside folders. Visible previews play their animations. In the editor, tap the grid button to return to the gallery.'],
+    ['Create and import','Tap plus to name and create a canvas. Use Open to import a file as a separate project.'],
+    ['Organize projects','Tap the folder with a plus to create a folder. Use the pencil to rename a project, the folder with an arrow to move it, or Duplicate to make an independent copy.']
+  ]],
   ['Draw and navigate', [
     ['Desktop','Left drag draws. Hold the middle mouse button and drag anywhere on the canvas to pan. Right-click a transparent or translucent pixel to erase. Right-click an opaque pixel to pick its color and switch back from Eraser to Pencil. The eyedropper works the same way. Scroll to zoom around the pointer.'],
     ['iPad','Draw with Apple Pencil. One finger pans by default. In Settings set One finger to Draw to use your finger for tools. Pinch with two fingers to zoom. The eyedropper works with Pencil. Open the sidebar for the palette and optional pressure.'],
@@ -30,10 +35,11 @@ export const lessons = [
   ['3D to pixels', [
     ['Open and orbit','Use the cube icon to open the 3D workspace. Open a self-contained GLB with embedded textures. Drag the preview to orbit. Zoom and key light adjust the model in the frame.'],
     ['Capture editable pixels','Set width and height in pixels. Use the studio palette if you want fixed colors. Choose New layer for a matching canvas size or New canvas for a different size.'],
-    ['Capture animation','Choose an embedded clip and scrub Time. New animated canvas samples the clip into editable frames. Save a copy of the current canvas before replacing it. Keep the GLB separately.']
+    ['Capture animation','Choose an embedded clip and scrub Time. New animated canvas samples the clip into editable frames. Keep the GLB separately.']
   ]],
   ['Files and recovery', [
-    ['Save and open','Use Save Project to keep a portable .pixel file with layers, frame timing, and rig keys. On iPad, choose Save to Files in the share sheet when available, or look in Downloads. Use Open to reopen the project. Local autosave also holds the current drawing and recent recovery revisions.'],
+    ['Autosave and recovery','Michi saves projects automatically. The Windows app stores them in app data. The web app uses this site’s IndexedDB storage, which can be cleared with browser site data. Use Recovery to access previous revisions.'],
+    ['Export a project','Tap the disk button to export a portable .pixel file with layers, frame timing, and rig keys. On iPad, choose Save to Files in the share sheet when available, or look in Downloads. Open imports the file as a separate gallery project.'],
     ['Precision pixels','Tap the pixel-and-arrow button next to Open and choose a sprite. For paintings or photographs choose Illustration or photo. Start with 320 pixels on the long side and 48 colors. Try 480 for fine architecture. Use Precision pixels for artwork that already has a grid. Choose an Atlas preset for the gallery width and color limit. It keeps the original proportions and switches to Automatic colors. Leave Background on Keep to match the gallery. Grid scale starts at the automatic estimate. Slide to see the result live or enter exact dimensions. Increase dimensions to retain tiny details or decrease to combine fragments. Keep scenery intact with Keep. For a sprite on a plain backdrop choose Remove flat background. If the subject touches the edges, choose Sample from preview and tap the background color in the picture. Check for lost edges. On an open drawing, tap the wand beside Precision Pixels to remove a flat background from the current layer and frame. This separates a linked cel. Undo restores it. Choose a fixed palette to preview and import its swatches, or choose Custom and paste six-digit hex colors separated by commas or spaces. With Automatic, color limit 0 keeps sampled colors. Try 16–32 to smooth color noise. The checkmark creates a new editable canvas.'],
     ['Recover a pixel grid','Open a PNG, JPEG or WebP, choose Recover grid, and adjust cell sizes and offsets against the preview. Palette mapping in the sidebar uses the closest palette colors.'],
     ['Install and update','On iPad, open the preview in Safari and use Share → Add to Home Screen. Turn on Open as Web App if offered. Open Michi from its kitten icon. When an update icon appears, wait for the local save and tap it. Use a .pixel copy to move artwork between devices.'],

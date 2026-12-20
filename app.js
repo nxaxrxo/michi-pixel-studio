@@ -4,10 +4,13 @@ import {gradient,adjustColors} from './effects.js'
 import {openLibrary,showShades,savedPalettes} from './library.js'
 import {openTutorial} from './tutorial.js'
 import {connectUpdates} from './updates.js'
+import {gallery} from './gallery.js'
+import {openProjects} from './project-store.js'
 import {connect, stashInterrupted, interrupted, clearInterrupted} from './storage.js'
 const $=s=>document.getElementById(s)
 const stage=$('stage'),paper=$('paper'),art=$('art'),overlay=$('overlay')
 let doc=project(),i=1,t=0,tool='Pencil',scale=1,x=0,y=0,grid=false,drag,timer,selection
+let store,shelf,current,writing,switching=false
 let db,dirty=0,saved=0,busy=false,undo=[],redo=[],onion=false
 let editId, pendingWrite, checkpointId
 const touches=new Map()
@@ -20,26 +23,95 @@ function button(parent,text,action,title=text){
 }
 const pressed=(b,on)=>b.setAttribute('aria-pressed',String(on))
 function status(s,bad=false){$('status').textContent=s;$('status').classList.toggle('warn',bad)}
-function error(e){status(e.message||String(e),true)}
+function error(e){if($('gallery').open&&shelf)shelf.report(e);else status(e.message||String(e),true)}
 function unpack(data){return decode(typeof data==='string'?new TextEncoder().encode(data):data)}
-async function persist(){
-  if(!db)return status('Local storage unavailable · Save a copy',true)
-  if(busy)return
+function persist(){
+  if(!current)return
+  if(busy)return writing
   busy=true
+  writing=writeChanges()
+  return writing
+}
+async function writeChanges(){
   try{
     while(saved!==dirty){
       const rev=dirty, writeId=editId
       status('Saving…')
       const bytes=encode(doc)
-      pendingWrite={writeId,bytes,head:[db.head()[0]+1,writeId]}
-      await db.save(bytes,writeId)
+      pendingWrite={writeId,bytes,head:[current.rev+1,writeId]}
+      current=await store.put({...current,writeId},bytes,current.rev)
       saved=rev
-      clearInterrupted(writeId)
-      if(saved===dirty&&checkpointId)clearInterrupted(checkpointId)
+      clearInterrupted(writeId,undefined,current.id)
+      if(saved===dirty&&checkpointId)clearInterrupted(checkpointId,undefined,current.id)
+      // Recovery is secondary. Its quota must never block the project file.
+      if(db)try{await db.save(bytes,writeId)}catch{db.close();db=null}
     }
-    status('Saved locally')
+    status('Saved locally · '+current.name)
   }catch(e){status(e.message+' · Unsaved, save a copy',true)}
   finally{busy=false;pendingWrite=null}
+}
+async function flush(){
+  if(busy||saved!==dirty)await persist()
+  if(saved!==dirty)throw Error('Unsaved edits · Export a project copy before switching')
+}
+function identify(meta){
+  current=meta
+  document.title=meta.name+' · Michi Pixel Studio'
+  $('projects').title='Projects · '+meta.name
+}
+async function activate(meta,d,active,bytes){
+  stop()
+  db?.close();db=null
+  try{
+    db=await connect(meta.id==='legacy'?'':meta.id+':')
+    const row=await db.read()
+    if(!row)await db.save(bytes,id())
+  }catch{db?.close();db=null}
+  identify(meta)
+  undo=[];redo=[];selection=null;poly=[];t=0;i=active;doc=d
+  dirty=saved=0;editId=checkpointId=pendingWrite=null
+  shelf.hide()
+  choose('Pencil');fit();refresh()
+  status('Saved locally · '+meta.name)
+}
+async function switchTo(task){
+  if(switching)throw Error('Project change in progress')
+  switching=true
+  const editor=document.querySelectorAll('body > header,body > section,body > footer')
+  editor.forEach(el=>el.inert=true)
+  try{await flush();await task()}finally{
+    editor.forEach(el=>el.inert=false);switching=false
+  }
+}
+function openProject(row){
+  return switchTo(async()=>{
+    const data=await store.read(row.id)
+    if(!data)throw Error('Project unavailable')
+    const {meta,bytes}=data
+    if(meta.id===current?.id&&meta.rev===current.rev){
+      shelf.hide();identify(meta);return
+    }
+    const checkpoint=interrupted({revision:meta.rev,writeId:meta.writeId??meta.id},undefined,meta.id)
+    const d=decode(bytes)
+    await activate(meta,d,d.layers.length-1,bytes)
+    if(checkpoint){
+      try{
+        const recovered=unpack(checkpoint.data)
+        checkpointId=checkpoint.writeId
+        change(recovered,recovered.layers.length-1,0,true,null)
+      }catch{status('Could not read interrupted edit',true)}
+    }
+  })
+}
+function createProject(d,name,active=d.layers.length-1){
+  return switchTo(async()=>{
+    name=name.trim()
+    if(!name||name.length>100)throw Error('Use 1–100 characters')
+    const bytes=encode(d)
+    const parent=$('gallery').open?shelf.parent:current?.parent??''
+    const meta=await store.put({id:id(),kind:'project',parent,name},bytes,0)
+    await activate(meta,d,active,bytes)
+  })
 }
 function snapshot(){return {doc,i,t,selection}}
 function stop(){const playing=!!timer;clearTimeout(timer);timer=null;if(playing)drawGhosts();pressed($('play'),false);frameControls()}
@@ -282,11 +354,16 @@ function modal(title,fields,accept,ok='Apply'){
     inputs[name]=v;label.append(v);$('fields').append(label)
   }
   icon($('ok'),'ok',ok)
+  let accepting=false
+  $('dialog').oncancel=e=>{if(accepting)e.preventDefault()}
   $('ok').onclick=async()=>{
+    if(accepting)return
+    accepting=true;$('close').disabled=true
     try{
       const data=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.type==='number'?v.valueAsNumber:v.value]))
       if(await accept(data)!==false)$('dialog').close()
     }catch(e){$('heading').textContent=e.message}
+    finally{accepting=false;$('close').disabled=false}
   }
   $('dialog').showModal()
   return inputs
@@ -308,6 +385,7 @@ const icons={
   play:'M6 4v16l14-8z'
 }
 const actionIcons = {
+  projects:['Projects','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
   palettes:['Palette library','M3 4h5v16H3zM11 4v16m3-15 4-1 4 15-4 1z'],
   deleteFrame:['Delete frame','M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
   earlier:['Move frame earlier','M5 5v14m14-7H9m5-5-5 5 5 5'],
@@ -327,7 +405,7 @@ const actionIcons = {
     "M3 19V6h6l2 3h10v10zM3 19l3-7h15"
   ],
   "backup": [
-    "Save project",
+    "Save a .pixel copy",
     "M4 4h13l3 3v13H4zM8 4v5h8V4M8 20v-6h8v6"
   ],
   "export": [
@@ -733,7 +811,7 @@ $('models-button').onclick = async () => {
     const {openModels}=await import('./model-workspace.js')
     openModels($('models'),{
       width:doc.w,height:doc.h,palette:doc.palette,icon,
-      capture({width,height,frames,duration,mode}) {
+      async capture({width,height,frames,duration,mode}) {
         if(mode==='layer'){
           const next=fork(doc)
           next.layers.push(layer('3D capture'))
@@ -745,7 +823,7 @@ $('models-button').onclick = async () => {
           next.layers[1].name='3D capture'
           next.frames=frames.map(()=>({...frame(),ms:duration}))
           frames.forEach((pixels,n)=>cel(next,1,n).set(pixels))
-          replace(next)
+          await createProject(next,'3D capture')
         }
       }
     })
@@ -1105,7 +1183,7 @@ document.addEventListener('pointerdown',e=>{
   anchorStart()
 },true)
 stage.onpointerdown=e=>{
-  if(e.target!==stage||mousePan||rigDrag)return
+  if(switching||e.target!==stage||mousePan||rigDrag)return
   hideMirrors()
   drawingHint.hidden=true
   if(drag){
@@ -1218,13 +1296,13 @@ function interrupt(){
 }
 window.onblur=interrupt
 function preserveOnExit(){
-  if(!db||!editId||editId===checkpointId||saved===dirty)return
+  if(!current||!editId||editId===checkpointId||saved===dirty)return
   try {
     const pending=pendingWrite
     const bytes=pending?.writeId===editId?pending.bytes:encode(doc)
-    const parents=[db.head()]
+    const parents=[[current.rev,current.writeId??current.id]]
     if(pending)parents.push(pending.head)
-    if(stashInterrupted(bytes,parents,editId))checkpointId=editId
+    if(stashInterrupted(bytes,parents,editId,undefined,current.id))checkpointId=editId
   } catch {}
 }
 document.addEventListener('visibilitychange',()=>{
@@ -1233,7 +1311,7 @@ document.addEventListener('visibilitychange',()=>{
 })
 window.addEventListener('pagehide',()=>{interrupt();preserveOnExit()})
 window.addEventListener('beforeunload',preserveOnExit)
-window.onbeforeunload=e=>{if(drag||saved!==dirty){e.preventDefault();e.returnValue=true}}
+window.onbeforeunload=e=>{if(switching||drag||saved!==dirty){e.preventDefault();e.returnValue=true}}
 
 $('part').onclick=()=>{
   if(!selection||drag||rigDrag)return
@@ -1259,7 +1337,8 @@ function replace(d,active=d.layers.length-1){
 }
 $('new').onclick=()=>{
   const sizes=['Custom','16 × 16','32 × 32','64 × 64','128 × 128','256 × 256']
-  const fields=modal('New canvas',{Preset:sizes,Width:64,Height:64},v=>replace(project(v.Width,v.Height)),'Create')
+  const fields=modal('New project',{Name:'Untitled',Preset:sizes,Width:64,Height:64},v=>createProject(project(v.Width,v.Height),v.Name),'Create')
+  fields.Name.select()
   fields.Preset.value='64 × 64'
   fields.Preset.onchange=()=>{
     if(fields.Preset.value==='Custom')return
@@ -1273,6 +1352,7 @@ $('new').onclick=()=>{
 }
 $('restore').onclick=async()=>{
   try{
+    if(!db)throw Error('Recovery unavailable')
     const rows=await db.backups()
     if(!rows.length)throw Error('No previous revisions available')
     const choices=rows.map(r=>'#'+r.revision+' · '+new Date(r.time).toLocaleTimeString())
@@ -1323,7 +1403,7 @@ async function straightPNG(file,w,h){
   }
   return pixels
 }
-function openImage(p,w,h,automatic=false){
+function openImage(p,w,h,automatic=false,name='Imported image'){
   const worker=new Worker('./grid.js',{type:'module'})
   const preview=canvas(w,h)
   pixels(preview,p)
@@ -1341,16 +1421,16 @@ function openImage(p,w,h,automatic=false){
   }))).filter(p=>p.width<=w&&p.height>=1&&p.height<=h)
   const fields={preview,note,Mode:['Original','Precision pixels','Illustration or photo','Recover grid'],
     'Atlas preset':['Manual / grid scale',...atlas.map(p=>p.label)],'Grid scale':100,'Output width':1,'Output height':1,Background:['Keep','Remove flat background','Sample from preview'],'Background color':hex(p[0]),Palette:['Automatic',...Object.keys(palettes),'Custom'],'Hex colors':'','Color limit':24,Width:1,Height:1,X:0,Y:0}
-  const controls=modal(automatic?'Precision pixels':'Import image',fields,v=>{
+  const controls=modal(automatic?'Precision pixels':'Import image',fields,async v=>{
     if(v.Mode==='Original'){
-      const d=project(w,h);cel(d,0,0).set(p);replace(d,0);return
+      const d=project(w,h);cel(d,0,0).set(p);return createProject(d,name,0)
     }
     if(!ready)throw Error('Wait for a valid preview')
     const d=project(ready.width,ready.height)
     if(ready.palette)d.palette=ready.palette
     cel(d,0,0).set(ready.out)
-    replace(d,0)
-    if(ready.palette)ink(ready.palette[0])
+    await createProject(d,name,0)
+    if(d.palette.length)ink(d.palette[0])
   },'Import')
   $('dialog').addEventListener('close',()=>worker.terminate(),{once:true})
   const adaptive=['Output width','Output height','Color limit'],classic=['Width','Height','X','Y']
@@ -1499,6 +1579,7 @@ $('convert-file').onchange=$('file').onchange=async e=>{
   const file=e.target.files[0];e.target.value=''
   if(!file)return
   try{
+    const name=file.name.replace(/\.[^.]+$/,'').slice(0,100).trim()||'Imported project'
     if(file.size>limit+2000000)throw Error('File too large')
     if(/^image\/(png|jpeg|webp)$/.test(file.type)){
       const img=await createImageBitmap(file)
@@ -1506,10 +1587,10 @@ $('convert-file').onchange=$('file').onchange=async e=>{
       if(w>2048||h>2048){img.close();throw Error('Image limit is 2048 × 2048')}
       const c=canvas(w,h);ctx(c).drawImage(img,0,0);img.close()
       const raw=await straightPNG(file,w,h).catch(()=>null)
-      openImage(raw??words(c),w,h,e.target.id==='convert-file')
+      openImage(raw??words(c),w,h,e.target.id==='convert-file',name)
     }else{
       const d=decode(new Uint8Array(await file.arrayBuffer()))
-      modal('Open project?',{note:document.createTextNode('Replaces the current canvas. Save a copy first to keep it separately.')},()=>replace(d),'Open')
+      modal('Import project',{Name:name},v=>createProject(d,v.Name),'Import')
     }
   }catch(err){error(err)}
 }
@@ -1546,7 +1627,7 @@ $('export').onclick=()=>modal('Export PNG',{Format:['Current frame','Sprite shee
   await download(new Uint8Array(await blob.arrayBuffer()),'Drawing.png')
 },'Export')
 window.onkeydown=e=>{
-  if(document.querySelector('dialog[open]')||drag||rigDrag)return
+  if(switching||document.querySelector('dialog[open]')||drag||rigDrag)return
   const k=e.key.toLowerCase()
   if(k==='p'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!rigMode&&$('pixelPerfect')&&
     (e.target===$('size')||!e.target.matches('input,select'))){
@@ -1597,39 +1678,43 @@ window.onkeydown=e=>{
     if(match)choose(match)
   }
 }
-try{
-  db=await connect()
-  const row=await db.read()
-  let restored=false
-  if(row?.writeId)clearInterrupted(row.writeId)
-  const checkpoint=interrupted(row)
-  if(checkpoint) {
-    try {
-      doc=unpack(checkpoint.data)
-      editId=checkpoint.writeId
-      checkpointId=editId
-      dirty++
-      restored=true
-    } catch { clearInterrupted(checkpoint.writeId) }
-  }
-  if(!restored&&row) {
-    try { doc=unpack(row.data) }
-    catch {
-      for(const revision of await db.backups()){
-        try {doc=unpack(revision.data);restored=true;editId=id();dirty++;break} catch {}
-      }
-      if(!restored)throw Error('No usable local revision')
+async function importLegacy(){
+  if((await store.list()).some(r=>r.id==='legacy'))return
+  const old=await connect()
+  try{
+    const row=await old.read(),checkpoint=interrupted(row)
+    if(!row&&!checkpoint)return
+    let bytes
+    for(const entry of [checkpoint,row,...await old.backups()]){
+      if(!entry)continue
+      try{bytes=encode(unpack(entry.data));break}catch{}
     }
-  }
-  i=doc.layers.length-1
-  status(restored?'Recovered the last local drawing':row?'Local drawing restored':'Ready')
-  if(restored)persist()
-}catch(e){status('Could not restore · Check Recovery before drawing',true)}
+    if(!bytes)throw Error('Unable to recover the previous drawing')
+    await store.put({id:'legacy',kind:'project',parent:'',name:'Previous drawing'},bytes,0)
+    if(checkpoint)clearInterrupted(checkpoint.writeId)
+  }finally{old.close()}
+}
+$('projects').onclick=async()=>{
+  if(switching||drag||rigDrag)return
+  stop()
+  try{
+    await switchTo(async()=>{await shelf.show(current.parent)})
+  }catch(e){error(e)}
+}
+$('gallery').showModal()
+try{
+  store=await openProjects()
+  shelf=gallery({store,modal,render,icon,open:openProject,updated:meta=>{if(meta.id===current?.id&&meta.rev===current.rev+1)identify(meta)}})
+  let warning
+  try{await importLegacy()}catch(e){warning=e}
+  await shelf.show()
+  if(warning)shelf.report(warning)
+}catch(e){$('shelf-note').textContent='Could not open projects · '+e.message}
 refresh();fit()
 new ResizeObserver(fit).observe(stage)
 document.body.inert=false
 connectUpdates($('apply-update'), {
-  canReload:()=>!drag&&!rigDrag&&!mousePan&&!touches.size&&!busy&&saved===dirty&&!document.querySelector('dialog[open]'),
+  canReload:()=>!switching&&!drag&&!rigDrag&&!mousePan&&!touches.size&&!busy&&saved===dirty&&!document.querySelector('dialog[open]:not(#gallery)'),
   prepare:()=>{stop();document.body.inert=true},
   resume:()=>{document.body.inert=false},
   status

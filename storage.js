@@ -1,5 +1,5 @@
 import {zlibSync,unzlibSync} from './fflate.js'
-export function connect(){
+export function connect(prefix=''){
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open('pixel-studio-probe',1)
     req.onupgradeneeded=()=>req.result.createObjectStore('work')
@@ -8,10 +8,10 @@ export function connect(){
       const db=req.result
       let number, writeId
       resolve({
-        head:()=>[number,writeId],
+        close:()=>db.close(),head:()=>[number,writeId],
         read(){
           return new Promise((ok,fail)=>{
-            const get=db.transaction('work').objectStore('work').get('current')
+            const get=db.transaction('work').objectStore('work').get(prefix+'current')
             get.onerror=()=>fail(get.error)
             get.onsuccess=()=>{[number,writeId]=revision(get.result);ok(get.result)}
           })
@@ -22,20 +22,20 @@ export function connect(){
             try { tx=db.transaction('work','readwrite',{durability:'strict'}) }
             catch { tx=db.transaction('work','readwrite') }
             const store=tx.objectStore('work')
-            const get=store.get('current')
+            const get=store.get(prefix+'current')
             tx.onabort=()=>fail(tx.error??Error('Another tab changed the project'))
             tx.oncomplete=()=>{number++;writeId=nextId;ok()}
             get.onsuccess=()=>{
               const [storedNumber,storedId]=revision(get.result)
               if(storedNumber!==number || storedId!==writeId)return tx.abort()
-              if(get.result)store.put(get.result,'backup'+number%3)
-              store.put({data,revision:number+1,writeId:nextId,time:Date.now()},'current')
+              if(get.result)store.put(get.result,prefix+'backup'+number%3)
+              store.put({data,revision:number+1,writeId:nextId,time:Date.now()},prefix+'current')
             }
           })
         },
         backups(){
           return Promise.all([0,1,2].map(i=>new Promise((ok,fail)=>{
-            const req=db.transaction('work').objectStore('work').get('backup'+i)
+            const req=db.transaction('work').objectStore('work').get(prefix+'backup'+i)
             req.onerror=()=>fail(req.error)
             req.onsuccess=()=>ok(req.result)
           }))).then(rows=>rows.filter(Boolean).sort((a,b)=>b.revision-a.revision))
@@ -47,12 +47,13 @@ export function connect(){
 
 // A small synchronous checkpoint can survive a reload while IndexedDB is
 // still committing. The recorded parent revisions stop it replacing newer work.
-const draftKey='michi-interrupted-save'
+const draftPrefix='michi-interrupted-save'
 const draftLimit=4*1024*1024
 function revision(row) {
   return [row?.revision??0,row?.writeId??null]
 }
-export function stashInterrupted(bytes, parents, writeId, storage) {
+export function stashInterrupted(bytes, parents, writeId, storage, projectId='') {
+  const draftKey=draftPrefix+(projectId?':'+projectId:'')
   if(bytes.byteLength>draftLimit)return false
   try {
     storage??=localStorage
@@ -64,7 +65,8 @@ export function stashInterrupted(bytes, parents, writeId, storage) {
     return true
   } catch { return false }
 }
-export function interrupted(row, storage) {
+export function interrupted(row, storage, projectId='') {
+  const draftKey=draftPrefix+(projectId?':'+projectId:'')
   try {
     storage??=localStorage
     const draft=JSON.parse(storage.getItem(draftKey))
@@ -76,7 +78,8 @@ export function interrupted(row, storage) {
     return {data,writeId:draft.writeId}
   } catch { return null }
 }
-export function clearInterrupted(writeId, storage) {
+export function clearInterrupted(writeId, storage, projectId='') {
+  const draftKey=draftPrefix+(projectId?':'+projectId:'')
   try {
     storage??=localStorage
     if(JSON.parse(storage.getItem(draftKey))?.writeId===writeId)storage.removeItem(draftKey)

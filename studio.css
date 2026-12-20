@@ -203,3 +203,45 @@ button[hidden]{display:none!important}
 #library #usePalette{min-width:3.5rem}
 #library h3{gap:.15rem}
 @media(max-width:440px){#library{padding:.75rem}#library .row{gap:.25rem}}
+
+#status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65vw}
+body[inert] > :is(header,section,footer){visibility:hidden}
+/* The studio opens here. Keep the same theme tokens and touch targets as the editor. */
+#gallery{inset:0;margin:0;width:100%;height:100dvh;max-width:none;max-height:none;overflow:auto;border-radius:0;padding:0;background:radial-gradient(ellipse at 85% 0%,#b490fb20,transparent 58%),var(--bg)}
+#gallery::backdrop{background:var(--bg)}
+.shelf-wrap{max-width:90rem;margin:auto;padding:calc(1.6rem + env(safe-area-inset-top)) calc(clamp(1rem,4vw,4rem) + env(safe-area-inset-right)) calc(3rem + env(safe-area-inset-bottom)) calc(clamp(1rem,4vw,4rem) + env(safe-area-inset-left))}
+.shelf-brand,.shelf-head,#crumbs{flex-wrap:wrap}
+.shelf-brand strong{letter-spacing:-.03em}
+#shelf-tools{flex-wrap:wrap;gap:.45rem}
+#shelf-tools button{background-color:var(--panel);min-width:2.8rem;min-height:2.8rem;border-radius:.9rem}
+#shelf-tools button.primary{min-width:3.7rem}
+.shelf-head{margin:2.2rem 0 1rem;justify-content:space-between}
+#gallery h1{font-size:clamp(1.9rem,4vw,2.7rem);letter-spacing:-.045em;margin:0}
+#gallery #find-project{width:min(100%,18rem);min-height:2.7rem;background:var(--panel);border-radius:1rem;padding:0 1rem}
+#find-project::placeholder{color:var(--muted)}
+#crumbs{gap:.3rem;color:var(--muted)}
+#crumbs .trail{max-width:100%;overflow:hidden;text-overflow:ellipsis;background:transparent}
+#crumbs .trail:last-child{background:var(--active);color:var(--text)}
+#shelf-note:not(:empty){display:block;padding:1rem;background:var(--panel);border-radius:1rem;margin-top:1rem}
+#project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(14rem,100%),1fr));gap:1.15rem;align-items:start}
+#project-grid h3{grid-column:1/-1;margin:1.6rem 0 0;color:var(--muted);font-size:1rem}
+.project-tile{background:var(--panel);border-radius:1.3rem;overflow:hidden;padding:.6rem;min-width:0}
+.project-tile .row{justify-content:flex-end;gap:.2rem;color:var(--muted)}
+.project-tile .project-face{display:block;width:100%;padding:0;text-align:left;background:transparent;border-radius:.95rem}
+.project-tile:focus-within,.project-tile:hover{background:var(--raised)}
+.project-tile .project-face:hover{filter:none}
+.project-picture{display:grid;place-items:center;aspect-ratio:4/3;border-radius:.95rem;background:repeating-conic-gradient(var(--check) 0 25%,var(--check2) 0 50%) 0 0/1.125rem 1.125rem;overflow:hidden}
+.project-picture canvas{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
+.tile-title,.project-face small{display:block;overflow:hidden;text-overflow:ellipsis;margin:.8rem .45rem .25rem;font-size:1rem}
+.project-face small{font-weight:400;font-size:.81rem;margin:.25rem .45rem;color:var(--muted)}
+.project-face .location{color:var(--accent)}
+.directory .project-picture{float:left;aspect-ratio:1;width:3.4rem;margin-right:.8rem;color:#c4a5ff;background:none}
+.directory:nth-child(3n) .project-picture{color:#f2a6ca}
+.directory:nth-child(3n+1) .project-picture{color:#76cfc9}
+.directory .project-picture svg{width:85%;height:85%}
+.directory .tile-title{margin-top:.4rem}
+.shelf-empty{grid-column:1/-1;text-align:center;padding:8vh 0;color:var(--muted)}
+.shelf-empty img{width:5rem;border-radius:1.5rem}
+.shelf-empty h2{color:var(--text);margin-bottom:.4rem}
+#gallery[aria-busy=true] #project-grid{pointer-events:none}
+@media(max-width:600px){.shelf-head{margin-top:1.2rem}.shelf-brand .space{display:none}.shelf-brand{gap:1.1rem}#project-grid{gap:.7rem;grid-template-columns:repeat(auto-fill,minmax(min(10rem,100%),1fr))}}
